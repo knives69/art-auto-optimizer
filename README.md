@@ -30,18 +30,21 @@ En televisores y reproductores multimedia, la mayoría de aplicaciones descargad
 
 ---
 
-## ✨ Características Principales
+## ✨ Características Principales (v2.0.0)
 
-* ⚡ **Compilación Completa en Modo `speed`:** Compila todos los métodos y clases dex a código máquina nativo.
-* 🚀 **Modo Manual Prioritario:** Compilación a máxima potencia de CPU para optimizar una o todas las aplicaciones en pocos segundos.
-* 🌙 **Modo Segundo Plano Sin Tirones (`nice -n 19`):** Durante el mantenimiento de fondo, el proceso se ejecuta con la menor prioridad de planificación del kernel para que nunca interrumpa la reproducción de streaming ni la fluidez del televisor.
-* 🕒 **Mantenimiento Diario con `JobScheduler`:** Integración oficial con el planificador nativo de Android (Job ID 2026) para mantener las aplicaciones siempre optimizadas cada 24 horas.
-* 🛡️ **Monitor de Seguridad y Térmico:** Pausa automáticamente la optimización si la CPU está saturada, el dispositivo tiene temperatura elevada o se está ejecutando un juego pesado.
-* 💤 **Control de Reposo / Suspend:** Permite elegir si el mantenimiento diario puede actuar mientras el televisor está en espera con la pantalla apagada o si debe esperar a que esté encendido.
-* 🎮 **Interfaz 100% Adaptada a Mando TV:** Navegación por cruceta (D-pad), indicadores de foco luminosos, selector dinámico y visor de registro reciente con desplazamiento suave.
-* 🔄 **Actualización en Tiempo Real:** Las insignias de estado y contadores se actualizan dinámicamente según finaliza cada compilación.
-* ⚪ **Detección Inteligente de Incompatibles:** Si una app no admite compilación (debuggable, stub o fija por el sistema), se marca automáticamente como `⚪ OMITIDA` para no reintentar en bucle.
-* 🪶 **Consumo Cero:** No mantiene servicios residentes pesados; consume 0% de CPU y batería en reposo.
+* ⚡ **Lectura Instantánea Multi-ABI (`dumpsys package dexopt`):** Escanea el estado de todas las aplicaciones en **una sola llamada** (~20x más rápido) ignorando estados internos `kOat*` y tomando el filtro mínimo entre ABIs (`arm` / `arm64`).
+* 🚀 **Compilación Dual (`speed` o `speed-profile`):** Selecciona por aplicación entre rendimiento nativo máximo (`✔ SPEED`) o perfil guiado para ahorrar espacio (`✔ PERFIL`), usando `pm compile` con respaldo automático a `cmd package compile`.
+* ⏱ **Benchmark Real de Arranque (`am start -W -S`):** Mide la mediana de 3 arranques en frío **Antes vs Después** de optimizar (ej. `⚡ 3.44s → 2.58s (-25%)`) con protección automática ante interrupciones.
+* 🛠 **Herramientas TV & Salud del Sistema:**
+  * Diagnóstico completo en vivo (Modelo, Android/SDK, arquitectura ABI, RAM libre y almacenamiento).
+  * **Limpiar cachés (`pm trim-caches`):** Libera espacio al instante sin borrar sesiones ni datos de apps.
+  * **Velocidad de Animaciones (`1x` / `0.5x` / `0x`):** Acelera las transiciones del menú con copia de seguridad y restauración de valores originales (con protección especial para Fire OS).
+* 📦 **Detección Tienda vs Externa (Sideloaded) + Iconos Reales:** Identifica automáticamente apps externas y permite filtrar entre **Todas**, **Externas** o **Pendientes**.
+* 🔄 **Auto-Compilación Propia y Eventos Limpios:** Se auto-optimiza en segundo plano una vez por versión y filtra actualizaciones duplicadas (`EXTRA_REPLACING`).
+* 🌙 **Segundo Plano Sin Tirones (`nice -n 19`) + Monitor Térmico/CPU:** Pausa automáticamente si hay alta carga o temperatura elevada y respeta el ajuste **Optimizar en reposo (suspend)**.
+* 🕒 **Mantenimiento Diario con `JobScheduler`:** Planificación nativa cada 24 horas y tras reinicio.
+* 🎮 **Interfaz 100% Mando TV:** Cruceta D-pad, foco luminoso, menú de acciones por app y visor de registro reciente desplazable.
+* 🪶 **Ultraligera (< 300 KB) y 0% Consumo en Reposo:** Sin servicios pesados residentes ni puertos ADB expuestos permanentemente en red local.
 
 ---
 

@@ -27,7 +27,15 @@ public class PackageReceiver extends BroadcastReceiver {
         if (intent == null || intent.getAction() == null) return;
 
         String action = intent.getAction();
-        if (!Intent.ACTION_PACKAGE_ADDED.equals(action) && !Intent.ACTION_PACKAGE_REPLACED.equals(action)) {
+        boolean isAdded = Intent.ACTION_PACKAGE_ADDED.equals(action);
+        boolean isReplaced = Intent.ACTION_PACKAGE_REPLACED.equals(action);
+        if (!isAdded && !isReplaced) {
+            return;
+        }
+
+        // Al actualizar una app Android emite PACKAGE_ADDED(EXTRA_REPLACING=true) seguido de PACKAGE_REPLACED:
+        // ignoramos el primero para no compilar dos veces seguidas.
+        if (isAdded && intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
             return;
         }
 
@@ -43,20 +51,28 @@ public class PackageReceiver extends BroadcastReceiver {
         }
 
         AppLog.log(context, "[EVENTO] App instalada o actualizada: " + packageName);
+        // Al instalarse/actualizarse limpiamos exclusión previa para reevaluar la nueva versión
+        AppPreferences.setPackageExcluded(context, packageName, false);
 
+        final PendingResult pendingResult = goAsync();
         new Thread(new Runnable() {
             @Override
             public void run() {
-                if (!ShizukuRunner.waitForBinder(5000)) {
-                    AppLog.log(context, "[AUTO-INSTALL] " + packageName + ": Shizuku no disponible.");
-                    return;
-                }
                 try {
-                    Thread.sleep(3000);
-                } catch (InterruptedException ignored) {}
+                    if (!ShizukuRunner.waitForBinder(5000)) {
+                        AppLog.log(context, "[AUTO-INSTALL] " + packageName + ": Shizuku no disponible.");
+                        return;
+                    }
+                    try {
+                        Thread.sleep(3000);
+                    } catch (InterruptedException ignored) {}
 
-                // Falso = modo segundo plano (con nice 19 para cero lag)
-                ShizukuRunner.optimizePackage(context, packageName, false);
+                    String mode = AppPreferences.getPackageMode(context, packageName);
+                    // Falso = modo segundo plano (con nice 19 para cero lag)
+                    ShizukuRunner.optimizePackage(context, packageName, false, mode);
+                } finally {
+                    pendingResult.finish();
+                }
             }
         }, "art-pkg-optimizer").start();
     }

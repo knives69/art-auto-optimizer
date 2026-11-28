@@ -1,12 +1,18 @@
 package dev.art.optimizer;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.Window;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -24,6 +30,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
     private Button btnShizukuAuth;
     private Button btnOptimizeNow;
     private Button btnRefreshList;
+    private Button btnTools;
     private ProgressBar progressBar;
     private TextView tvProgressStatus;
     private TextView tvLogs;
@@ -40,11 +47,13 @@ public class MainActivity extends Activity implements AppLog.LogListener {
     private View rowDaily;
     private Switch switchDaily;
 
-    // Panel derecho: Contenedor vertical scrolleable para apps
+    // Panel derecho: Filtro y listado vertical scrolleable para apps
+    private TextView btnFilterApps;
     private TextView tvAppsSummary;
     private ScrollView scrollRightApps;
     private LinearLayout containerApps;
 
+    private List<AppItem> allLoadedApps = new ArrayList<>();
     private List<AppItem> currentApps = new ArrayList<>();
     private int lastRightFocusedIndex = 0;
     private View lastLeftFocusedView = null;
@@ -100,15 +109,19 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         btnShizukuAuth = findViewById(R.id.btn_shizuku_auth);
         btnOptimizeNow = findViewById(R.id.btn_optimize_now);
         btnRefreshList = findViewById(R.id.btn_refresh_list);
+        btnTools = findViewById(R.id.btn_tools);
         progressBar = findViewById(R.id.progress_bar);
         tvProgressStatus = findViewById(R.id.tv_progress_status);
         tvLogs = findViewById(R.id.tv_logs);
         scrollLogs = findViewById(R.id.scroll_logs);
         btnClearLogs = findViewById(R.id.btn_clear_logs);
 
+        btnFilterApps = findViewById(R.id.btn_filter_apps);
         tvAppsSummary = findViewById(R.id.tv_apps_summary);
         scrollRightApps = findViewById(R.id.scroll_right_apps);
         containerApps = findViewById(R.id.container_apps);
+
+        updateFilterButtonText();
 
         // Configuración de filas y switches para control desde mando de TV
         rowAutoInstall = findViewById(R.id.row_auto_install);
@@ -128,7 +141,6 @@ public class MainActivity extends Activity implements AppLog.LogListener {
                 AppPreferences.setOptimizeOnSuspendEnabled(MainActivity.this, isChecked);
             }
         }, AppPreferences.isOptimizeOnSuspendEnabled(this));
-
 
         rowAvoidHeavy = findViewById(R.id.row_avoid_heavy);
         switchAvoidHeavy = findViewById(R.id.switch_avoid_heavy);
@@ -163,14 +175,13 @@ public class MainActivity extends Activity implements AppLog.LogListener {
                     focusRightPanel();
                     return true;
                 } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    return true; // No salir del panel izquierdo hacia la nada
+                    return true;
                 }
                 return false;
             }
         };
 
         setupLeftFocusable(btnOptimizeNow, leftPanelKeyListener);
-        setupLeftFocusable(btnRefreshList, leftPanelKeyListener);
         setupLeftFocusable(rowAutoInstall, leftPanelKeyListener);
         setupLeftFocusable(rowAllowSuspend, leftPanelKeyListener);
         setupLeftFocusable(rowAvoidHeavy, leftPanelKeyListener);
@@ -178,12 +189,55 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         setupLeftFocusable(btnShizukuAuth, leftPanelKeyListener);
         setupLeftFocusable(btnClearLogs, leftPanelKeyListener);
 
+        // btnRefreshList (izquierda) y btnTools (derecha) en la misma fila
+        btnRefreshList.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (hasFocus) lastLeftFocusedView = v;
+            }
+        });
+        btnRefreshList.setOnKeyListener(new View.OnKeyListener() {
+            @Override
+            public boolean onKey(View v, int keyCode, KeyEvent event) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return true;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    btnTools.requestFocus();
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        btnTools.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (hasFocus) lastLeftFocusedView = v;
+            }
+        });
+        btnTools.setOnKeyListener(new View.OnKeyListener() {
+            @Override
+            public boolean onKey(View v, int keyCode, KeyEvent event) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    btnRefreshList.requestFocus();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    lastLeftFocusedView = v;
+                    focusRightPanel();
+                    return true;
+                }
+                return false;
+            }
+        });
+
         // Bloqueo de tope arriba en el primer botón del panel izquierdo
         btnOptimizeNow.setOnKeyListener(new View.OnKeyListener() {
             @Override
             public boolean onKey(View v, int keyCode, KeyEvent event) {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-                if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return true; // No salirse por arriba
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return true;
                 if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) return true;
                 if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                     lastLeftFocusedView = v;
@@ -217,9 +271,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         scrollLogs.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override
             public void onFocusChange(View v, boolean hasFocus) {
-                if (hasFocus) {
-                    lastLeftFocusedView = v;
-                }
+                if (hasFocus) lastLeftFocusedView = v;
             }
         });
         scrollLogs.setOnKeyListener(new View.OnKeyListener() {
@@ -248,6 +300,36 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             }
         });
 
+        // Navegación y clic del botón filtro en panel derecho
+        btnFilterApps.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int nextMode = (AppPreferences.getFilterMode(MainActivity.this) + 1) % 3;
+                AppPreferences.setFilterMode(MainActivity.this, nextMode);
+                updateFilterButtonText();
+                lastRightFocusedIndex = 0;
+                applyFilterAndRender();
+            }
+        });
+        btnFilterApps.setOnKeyListener(new View.OnKeyListener() {
+            @Override
+            public boolean onKey(View v, int keyCode, KeyEvent event) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    focusLeftPanel();
+                    return true;
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (containerApps.getChildCount() > 0) {
+                        containerApps.getChildAt(0).requestFocus();
+                    }
+                    return true;
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    return true;
+                }
+                return false;
+            }
+        });
+
         // Botón autorizar Shizuku
         btnShizukuAuth.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -264,7 +346,6 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             }
         });
 
-        // Botón optimizar todo manualmente (Máxima velocidad, sin nice)
         btnOptimizeNow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -272,7 +353,6 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             }
         });
 
-        // Botón refrescar lista
         btnRefreshList.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -280,7 +360,13 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             }
         });
 
-        // Botón limpiar logs
+        btnTools.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showToolsDialog();
+            }
+        });
+
         btnClearLogs.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -289,25 +375,45 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             }
         });
 
-        // Shizuku listeners
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener);
         Shizuku.addBinderDeadListener(binderDeadListener);
         Shizuku.addRequestPermissionResultListener(permissionResultListener);
 
-        // Iniciar servicios
         ArtJobService.schedule(this);
         DailyMaintenanceReceiver.scheduleDaily(this);
 
         if ("Sin actividad registrada aún.".equals(AppLog.getLogs(this))) {
-            AppLog.log(this, "[LISTO] Servicio iniciado. Esperando órdenes...");
+            AppLog.log(this, "[LISTO] Servicio v2.0 iniciado. Esperando órdenes...");
         }
         tvLogs.setText(AppLog.getLogs(this));
         lastLeftFocusedView = btnOptimizeNow;
         btnOptimizeNow.requestFocus();
     }
 
+    private void updateFilterButtonText() {
+        int mode = AppPreferences.getFilterMode(this);
+        if (mode == AppPreferences.FILTER_SIDELOADED) {
+            btnFilterApps.setText("Filtro: Externas");
+        } else if (mode == AppPreferences.FILTER_PENDING) {
+            btnFilterApps.setText("Filtro: Pendientes");
+        } else {
+            btnFilterApps.setText("Filtro: Todas");
+        }
+    }
+
+    private void focusLeftPanel() {
+        if (lastLeftFocusedView != null && lastLeftFocusedView.isShown()) {
+            lastLeftFocusedView.requestFocus();
+        } else {
+            btnOptimizeNow.requestFocus();
+        }
+    }
+
     private void focusRightPanel() {
-        if (containerApps == null || containerApps.getChildCount() == 0) return;
+        if (containerApps == null || containerApps.getChildCount() == 0) {
+            btnFilterApps.requestFocus();
+            return;
+        }
         int targetIdx = Math.max(0, Math.min(lastRightFocusedIndex, containerApps.getChildCount() - 1));
         View target = containerApps.getChildAt(targetIdx);
         if (target != null) {
@@ -350,7 +456,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         AppLog.setListener(this);
         ShizukuRunner.setPackageUpdateListener(new ShizukuRunner.PackageUpdateListener() {
             @Override
-            public void onPackageOptimized(final String packageName, final ShizukuRunner.PackageDexState newState) {
+            public void onPackageOptimized(final String packageName, final DexoptParser.PackageDexState newState) {
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -361,6 +467,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         });
         updateShizukuUI();
         tvLogs.setText(AppLog.getLogs(this));
+        TvTools.restorePendingAsync(this);
         loadAppsAsync();
     }
 
@@ -369,6 +476,8 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         super.onPause();
         AppLog.setListener(null);
         ShizukuRunner.setPackageUpdateListener(null);
+        // Al salir de nuestra app, auto-compilarnos a speed en segundo plano si aún no se ha hecho
+        ShizukuRunner.trySelfCompileAsync(this);
     }
 
     @Override
@@ -387,6 +496,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             btnShizukuAuth.setVisibility(View.GONE);
             btnOptimizeNow.setEnabled(false);
             btnRefreshList.setEnabled(false);
+            btnTools.setEnabled(true);
             return;
         }
 
@@ -397,6 +507,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             btnShizukuAuth.setVisibility(View.GONE);
             btnOptimizeNow.setEnabled(true);
             btnRefreshList.setEnabled(true);
+            btnTools.setEnabled(true);
         } else {
             tvShizukuStatus.setText("⚠ Sin permiso");
             tvShizukuStatus.setTextColor(0xFFFFFFFF);
@@ -404,12 +515,13 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             btnShizukuAuth.setVisibility(View.VISIBLE);
             btnOptimizeNow.setEnabled(false);
             btnRefreshList.setEnabled(false);
+            btnTools.setEnabled(true);
         }
     }
 
     private void loadAppsAsync() {
         if (!ShizukuRunner.hasPermission()) return;
-        tvAppsSummary.setText("Actualizando lista...");
+        tvAppsSummary.setText("Cargando...");
 
         new Thread(new Runnable() {
             @Override
@@ -418,35 +530,71 @@ public class MainActivity extends Activity implements AppLog.LogListener {
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        renderAppsList(apps);
-                        updateSummaryText();
+                        allLoadedApps = apps != null ? apps : new ArrayList<AppItem>();
+                        applyFilterAndRender();
                     }
                 });
             }
         }, "load-apps-thread").start();
     }
 
+    private void applyFilterAndRender() {
+        int filterMode = AppPreferences.getFilterMode(this);
+        List<AppItem> filtered = new ArrayList<>();
+        for (AppItem item : allLoadedApps) {
+            if (filterMode == AppPreferences.FILTER_SIDELOADED) {
+                if (item.isSideloaded) filtered.add(item);
+            } else if (filterMode == AppPreferences.FILTER_PENDING) {
+                if (!item.satisfiesTarget() && !item.isNonOptimizable) filtered.add(item);
+            } else {
+                filtered.add(item);
+            }
+        }
+        renderAppsList(filtered);
+        updateSummaryText();
+    }
+
     private void updateSummaryText() {
         int speedCount = 0;
         int nonOptCount = 0;
         int pendingCount = 0;
-        for (AppItem a : currentApps) {
-            if (a.isSpeed) speedCount++;
+        for (AppItem a : allLoadedApps) {
+            if (a.satisfiesTarget()) speedCount++;
             else if (a.isNonOptimizable) nonOptCount++;
             else pendingCount++;
         }
-        if (pendingCount == 0) {
-            tvAppsSummary.setText(speedCount + " SPEED | " + nonOptCount + " omitidas | Todo optimizado ✔");
+        if (pendingCount == 0 && !allLoadedApps.isEmpty()) {
+            tvAppsSummary.setText(speedCount + " listas | " + nonOptCount + " omitidas | Todo OK ✔");
         } else {
-            tvAppsSummary.setText(speedCount + " SPEED | " + nonOptCount + " omitidas | " + pendingCount + " pendientes");
+            tvAppsSummary.setText(speedCount + " listas | " + nonOptCount + " omitidas | " + pendingCount + " pend.");
         }
+    }
+
+    private String buildAppSubline(AppItem item) {
+        StringBuilder sb = new StringBuilder(item.packageName);
+        sb.append(item.isSideloaded ? " • Externa" : " • Tienda");
+        if ("speed-profile".equals(item.targetMode)) {
+            sb.append(" • Perfil");
+        }
+        if (item.launchSummary != null && !item.launchSummary.isEmpty()) {
+            sb.append(" • ").append(item.launchSummary);
+        }
+        return sb.toString();
     }
 
     private void renderAppsList(final List<AppItem> apps) {
         currentApps = apps != null ? apps : new ArrayList<AppItem>();
         containerApps.removeAllViews();
         final int count = currentApps.size();
-        if (count == 0) return;
+        if (count == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("No hay aplicaciones en este filtro.");
+            empty.setTextColor(0xFF9CA3AF);
+            empty.setTextSize(14f);
+            empty.setPadding(16, 24, 16, 24);
+            containerApps.addView(empty);
+            return;
+        }
 
         final List<View> rowViews = new ArrayList<>(count);
 
@@ -458,15 +606,22 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             rowView.setTag(item.packageName);
 
             final TextView tvCursor = rowView.findViewById(R.id.tv_cursor);
+            final ImageView ivIcon = rowView.findViewById(R.id.iv_app_icon);
             final TextView tvLabel = rowView.findViewById(R.id.tv_app_label);
             final TextView tvPackage = rowView.findViewById(R.id.tv_app_package);
             final TextView tvHint = rowView.findViewById(R.id.tv_app_hint);
             final TextView tvStatus = rowView.findViewById(R.id.tv_app_status);
 
             tvLabel.setText(item.label);
-            tvPackage.setText(item.packageName);
+            tvPackage.setText(buildAppSubline(item));
+            if (item.icon != null) {
+                ivIcon.setImageDrawable(item.icon);
+                ivIcon.setVisibility(View.VISIBLE);
+            } else {
+                ivIcon.setVisibility(View.GONE);
+            }
 
-            updateItemBadge(item, tvStatus, tvHint);
+            updateItemBadge(item, tvStatus);
 
             rowView.setFocusable(true);
             rowView.setClickable(true);
@@ -479,20 +634,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
                         tvCursor.setVisibility(View.VISIBLE);
                         tvLabel.setTextColor(0xFFFFFFFF);
                         tvHint.setVisibility(View.VISIBLE);
-                        if (item.isCompiling) {
-                            tvHint.setText("Compilando con prioridad alta (sin nice)...");
-                        } else if (item.isNonOptimizable) {
-                            tvHint.setText("No compatible con speed (debug/stub). Omitida permanentemente.");
-                        } else if (item.isSpeed) {
-                            tvHint.setText("Totalmente optimizada a velocidad nativa (modo speed ✔)");
-                        } else {
-                            String filter = item.currentFilter != null ? item.currentFilter.toLowerCase() : "";
-                            if (filter.contains("speed-profile")) {
-                                tvHint.setText("Optimización parcial de Google Play. Pulsa [OK] para compilar completa (speed)");
-                            } else {
-                                tvHint.setText("Sin optimizar. Pulsa [OK] para compilar a máxima velocidad (speed)");
-                            }
-                        }
+                        updateItemHint(item, tvHint);
                         scrollRightApps.requestChildFocus(containerApps, v);
                     } else {
                         tvCursor.setVisibility(View.GONE);
@@ -506,7 +648,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
                 @Override
                 public void onClick(View v) {
                     if (item.isCompiling) return;
-                    optimizeSingleAppManual(item, rowView);
+                    showAppActionsDialog(item, rowView);
                 }
             });
 
@@ -518,31 +660,25 @@ public class MainActivity extends Activity implements AppLog.LogListener {
                     if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                         if (index < count - 1) {
                             View next = containerApps.getChildAt(index + 1);
-                            if (next != null) {
-                                next.requestFocus();
-                            }
+                            if (next != null) next.requestFocus();
                         }
-                        return true; // Consumido: nunca salta fuera de la lista
+                        return true;
                     } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                         if (index > 0) {
                             View prev = containerApps.getChildAt(index - 1);
-                            if (prev != null) {
-                                prev.requestFocus();
-                            }
-                        }
-                        return true; // Consumido: nunca salta fuera de la lista
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        if (lastLeftFocusedView != null && lastLeftFocusedView.isShown()) {
-                            lastLeftFocusedView.requestFocus();
+                            if (prev != null) prev.requestFocus();
                         } else {
-                            btnOptimizeNow.requestFocus();
+                            btnFilterApps.requestFocus();
                         }
                         return true;
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        focusLeftPanel();
+                        return true;
                     } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        return true; // Se mantiene en el panel derecho
+                        return true;
                     } else if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
                         if (!item.isCompiling) {
-                            optimizeSingleAppManual(item, rowView);
+                            showAppActionsDialog(item, rowView);
                         }
                         return true;
                     }
@@ -554,30 +690,38 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             rowViews.add(rowView);
         }
 
-        // Configuración de IDs de navegación vertical estricta entre elementos
         for (int i = 0; i < count; i++) {
             View row = rowViews.get(i);
             row.setNextFocusLeftId(lastLeftFocusedView != null ? lastLeftFocusedView.getId() : R.id.btn_optimize_now);
             row.setNextFocusRightId(row.getId());
-            if (i == 0) {
-                row.setNextFocusUpId(row.getId());
+            row.setNextFocusUpId(i == 0 ? R.id.btn_filter_apps : rowViews.get(i - 1).getId());
+            row.setNextFocusDownId(i == count - 1 ? row.getId() : rowViews.get(i + 1).getId());
+        }
+    }
+
+    private void updateItemHint(AppItem item, TextView tvHint) {
+        if (item.isCompiling) {
+            tvHint.setText("Compilando con prioridad alta...");
+        } else if (item.isNonOptimizable) {
+            tvHint.setText("No compatible con modo seleccionado. Pulsa [OK] para opciones o reintentar.");
+        } else if (item.satisfiesTarget()) {
+            tvHint.setText("Optimizada ✔ Pulsa [OK] para medir velocidad o cambiar modo.");
+        } else {
+            String filter = item.currentFilter != null ? item.currentFilter.toLowerCase() : "";
+            if (filter.contains("speed-profile")) {
+                tvHint.setText("Optimización parcial de tienda. Pulsa [OK] para compilar al 100% o medir.");
             } else {
-                row.setNextFocusUpId(rowViews.get(i - 1).getId());
-            }
-            if (i == count - 1) {
-                row.setNextFocusDownId(row.getId());
-            } else {
-                row.setNextFocusDownId(rowViews.get(i + 1).getId());
+                tvHint.setText("Sin optimizar. Pulsa [OK] para compilar o medir velocidad de arranque.");
             }
         }
     }
 
-    private void updateItemBadge(AppItem item, TextView tvStatus, TextView tvHint) {
+    private void updateItemBadge(AppItem item, TextView tvStatus) {
         if (item.isCompiling) {
             tvStatus.setText("COMPILANDO...");
             tvStatus.setBackgroundResource(R.drawable.badge_yellow);
-        } else if (item.isSpeed) {
-            tvStatus.setText("✔ SPEED");
+        } else if (item.satisfiesTarget()) {
+            tvStatus.setText("speed-profile".equals(item.targetMode) ? "✔ PERFIL" : "✔ SPEED");
             tvStatus.setBackgroundResource(R.drawable.badge_green);
         } else if (item.isNonOptimizable) {
             tvStatus.setText("⚪ OMITIDA");
@@ -595,11 +739,11 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         }
     }
 
-    private void updateSingleAppInList(String packageName, ShizukuRunner.PackageDexState newState) {
+    private void updateSingleAppInList(String packageName, DexoptParser.PackageDexState newState) {
         if (packageName == null || newState == null) return;
 
         AppItem foundItem = null;
-        for (AppItem a : currentApps) {
+        for (AppItem a : allLoadedApps) {
             if (packageName.equals(a.packageName)) {
                 foundItem = a;
                 break;
@@ -607,68 +751,454 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         }
 
         if (foundItem == null) {
-            loadAppsAsync();
+            if (!packageName.equals(getPackageName())) {
+                loadAppsAsync();
+            }
             return;
         }
 
         foundItem.isSpeed = newState.isSpeed;
+        foundItem.isSpeedProfile = newState.isSpeedProfile;
         foundItem.currentFilter = newState.filter;
-        foundItem.isNonOptimizable = (newState.isCmdlineVerify || AppPreferences.isPackageExcluded(this, packageName)) && !newState.isSpeed;
+        boolean excluded = AppPreferences.isPackageExcluded(this, packageName);
+        foundItem.isNonOptimizable = (newState.isCmdlineVerify || excluded) && !foundItem.satisfiesTarget();
         foundItem.isCompiling = false;
 
         View rowView = containerApps.findViewWithTag(packageName);
         if (rowView != null) {
             TextView tvStatus = rowView.findViewById(R.id.tv_app_status);
+            TextView tvPackage = rowView.findViewById(R.id.tv_app_package);
             TextView tvHint = rowView.findViewById(R.id.tv_app_hint);
-            updateItemBadge(foundItem, tvStatus, tvHint);
+            tvPackage.setText(buildAppSubline(foundItem));
+            updateItemBadge(foundItem, tvStatus);
 
             if (rowView.hasFocus()) {
                 tvHint.setVisibility(View.VISIBLE);
-                if (foundItem.isSpeed) {
-                    tvHint.setText("Totalmente optimizada a máxima velocidad (modo speed ✔)");
-                } else if (foundItem.isNonOptimizable) {
-                    tvHint.setText("No compatible con speed (debug/stub). Omitida permanentemente.");
-                }
+                updateItemHint(foundItem, tvHint);
             }
         }
 
         updateSummaryText();
     }
 
-    /**
-     * Optimiza una app individual al pulsar [OK] sobre ella en el mando de la TV.
-     * Se ejecuta con PRIORIDAD ALTA (sin 'nice') para máxima velocidad.
-     */
-    private void optimizeSingleAppManual(final AppItem item, final View rowView) {
-        item.isCompiling = true;
-        final TextView tvStatus = rowView.findViewById(R.id.tv_app_status);
-        final TextView tvHint = rowView.findViewById(R.id.tv_app_hint);
-        updateItemBadge(item, tvStatus, tvHint);
-        tvHint.setVisibility(View.VISIBLE);
-        tvHint.setText("Compilando con prioridad alta (sin nice)...");
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
+    }
+
+    private Button createDialogButton(String text, boolean primary) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(13f);
+        b.setTextColor(0xFFFFFFFF);
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setPadding(dp(14), dp(10), dp(14), dp(10));
+        b.setBackgroundResource(primary ? R.drawable.selector_btn_tv : R.drawable.selector_item_tv);
+        b.setFocusable(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lp.bottomMargin = dp(8);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private AlertDialog buildDarkTvDialog(View contentView) {
+        AlertDialog dialog = new AlertDialog.Builder(this).create();
+        dialog.setView(contentView);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(0x00000000));
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        }
+        return dialog;
+    }
+
+    private LinearLayout createDarkDialogContainer() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.card_background);
+        root.setPadding(dp(20), dp(18), dp(20), dp(16));
+        return root;
+    }
+
+    /** Diálogo contextual de acciones por aplicación (Compilar SPEED / PERFIL / Benchmark arranque). */
+    private void showAppActionsDialog(final AppItem item, final View rowView) {
+        LinearLayout root = createDarkDialogContainer();
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(0, 0, 0, dp(10));
+
+        if (item.icon != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(item.icon);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(42), dp(42));
+            ilp.rightMargin = dp(12);
+            iv.setLayoutParams(ilp);
+            header.addView(iv);
+        }
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(item.label);
+        tvTitle.setTextSize(17f);
+        tvTitle.setTextColor(0xFFFFFFFF);
+        tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+
+        TextView tvSub = new TextView(this);
+        tvSub.setText(buildAppSubline(item) + "\nFiltro actual: " + item.currentFilter + " • Objetivo: " + item.targetMode);
+        tvSub.setTextSize(12f);
+        tvSub.setTextColor(0xFF9CA3AF);
+        titleCol.addView(tvTitle);
+        titleCol.addView(tvSub);
+        header.addView(titleCol);
+        root.addView(header);
+
+        final AlertDialog dialog = buildDarkTvDialog(root);
+
+        Button btnSpeed = createDialogButton("🚀 Compilar en SPEED (Máximo rendimiento)", true);
+        btnSpeed.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                item.targetMode = "speed";
+                AppPreferences.setPackageMode(MainActivity.this, item.packageName, "speed");
+                AppPreferences.setPackageExcluded(MainActivity.this, item.packageName, false);
+                optimizeSingleAppManual(item, rowView);
+            }
+        });
+        root.addView(btnSpeed);
+
+        Button btnProfile = createDialogButton("⚡ Compilar en SPEED-PROFILE (Ahorro de espacio)", false);
+        btnProfile.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                item.targetMode = "speed-profile";
+                AppPreferences.setPackageMode(MainActivity.this, item.packageName, "speed-profile");
+                AppPreferences.setPackageExcluded(MainActivity.this, item.packageName, false);
+                optimizeSingleAppManual(item, rowView);
+            }
+        });
+        root.addView(btnProfile);
+
+        final boolean hasLaunch = TvTools.resolveLaunchActivity(this, item.packageName) != null;
+        if (hasLaunch && !item.isNonOptimizable) {
+            String benchLabel = item.satisfiesTarget()
+                ? "⏱ Medir velocidad real (Reset temporal Antes vs Después)"
+                : "⏱ Medir velocidad real (Antes → Compilar → Después)";
+            Button btnBench = createDialogButton(benchLabel, false);
+            btnBench.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    startLaunchBenchmark(item, rowView);
+                }
+            });
+            root.addView(btnBench);
+        }
+
+        if (item.isNonOptimizable) {
+            Button btnUnblock = createDialogButton("🔓 Quitar de Omitidas y reintentar", false);
+            btnUnblock.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    AppPreferences.setPackageExcluded(MainActivity.this, item.packageName, false);
+                    item.isNonOptimizable = false;
+                    optimizeSingleAppManual(item, rowView);
+                }
+            });
+            root.addView(btnUnblock);
+        }
+
+        Button btnCancel = createDialogButton("Cerrar", false);
+        btnCancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        root.addView(btnCancel);
+
+        dialog.show();
+        btnSpeed.requestFocus();
+    }
+
+    private void startLaunchBenchmark(final AppItem item, final View rowView) {
+        LinearLayout root = createDarkDialogContainer();
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("⏱ Midiendo arranque: " + item.label);
+        tvTitle.setTextSize(16f);
+        tvTitle.setTextColor(0xFFFFFFFF);
+        tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvTitle.setPadding(0, 0, 0, dp(8));
+
+        final TextView tvStep = new TextView(this);
+        tvStep.setText("Preparando mediciones en frío (3 inicios)...");
+        tvStep.setTextSize(13f);
+        tvStep.setTextColor(0xFF93C5FD);
+
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setIndeterminate(true);
+        pb.setPadding(0, dp(10), 0, dp(6));
+
+        root.addView(tvTitle);
+        root.addView(tvStep);
+        root.addView(pb);
+
+        final AlertDialog progressDialog = buildDarkTvDialog(root);
+        progressDialog.setCancelable(false);
+        progressDialog.show();
+
+        TvTools.runBeforeAfterBenchmarkAsync(this, item, new TvTools.BenchmarkCallback() {
+            @Override
+            public void onStep(final String message) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        tvStep.setText(message);
+                    }
+                });
+            }
+
+            @Override
+            public void onComplete(final boolean success, final String summary) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        progressDialog.dismiss();
+                        updateSingleAppInList(item.packageName, ShizukuRunner.getPackageDexState(item.packageName));
+
+                        LinearLayout resRoot = createDarkDialogContainer();
+                        TextView resTitle = new TextView(MainActivity.this);
+                        resTitle.setText(success ? "⚡ Resultado de Velocidad" : "⚠ Aviso de Medición");
+                        resTitle.setTextSize(16f);
+                        resTitle.setTextColor(0xFFFFFFFF);
+                        resTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+                        resTitle.setPadding(0, 0, 0, dp(8));
+
+                        TextView resBody = new TextView(MainActivity.this);
+                        resBody.setText(item.label + "\n\n" + summary);
+                        resBody.setTextSize(14f);
+                        resBody.setTextColor(success ? 0xFF34D399 : 0xFFFBBF24);
+                        resBody.setPadding(0, 0, 0, dp(14));
+
+                        resRoot.addView(resTitle);
+                        resRoot.addView(resBody);
+                        final AlertDialog resDialog = buildDarkTvDialog(resRoot);
+                        Button btnOk = createDialogButton("Aceptar", true);
+                        btnOk.setOnClickListener(new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                resDialog.dismiss();
+                            }
+                        });
+                        resRoot.addView(btnOk);
+                        resDialog.show();
+                        btnOk.requestFocus();
+                    }
+                });
+            }
+        });
+    }
+
+    /** Diálogo de Herramientas TV & Salud del dispositivo. */
+    private void showToolsDialog() {
+        LinearLayout root = createDarkDialogContainer();
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("🛠 Herramientas TV & Salud del Sistema");
+        tvTitle.setTextSize(17f);
+        tvTitle.setTextColor(0xFFFFFFFF);
+        tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvTitle.setPadding(0, 0, 0, dp(8));
+        root.addView(tvTitle);
+
+        final TextView tvHealth = new TextView(this);
+        TvTools.DeviceHealth health = TvTools.readDeviceHealth(this);
+        String fireNote = health.isFireOs ? " (Fire OS: animador protegido)" : "";
+        tvHealth.setText(
+            "• Modelo: " + health.model + " (" + health.primaryAbi + ")\n" +
+            "• Android: " + health.androidVersion + " (SDK " + health.sdk + ")" + fireNote + "\n" +
+            "• Memoria RAM libre: " + TvTools.formatBytes(health.ramAvailBytes) + " / " + TvTools.formatBytes(health.ramTotalBytes) + "\n" +
+            "• Almacenamiento libre: " + TvTools.formatBytes(health.storageFreeBytes) + " / " + TvTools.formatBytes(health.storageTotalBytes)
+        );
+        tvHealth.setTextSize(12f);
+        tvHealth.setTextColor(0xFFCBD5E1);
+        tvHealth.setLineSpacing(dp(2), 1.0f);
+        tvHealth.setPadding(0, 0, 0, dp(12));
+        root.addView(tvHealth);
+
+        final TextView tvToolsStatus = new TextView(this);
+        tvToolsStatus.setText("Comprobando estado de animaciones...");
+        tvToolsStatus.setTextSize(12f);
+        tvToolsStatus.setTextColor(0xFF93C5FD);
+        tvToolsStatus.setPadding(0, 0, 0, dp(10));
+        root.addView(tvToolsStatus);
+
+        final AlertDialog dialog = buildDarkTvDialog(root);
+
+        final Button btnTrim = createDialogButton("🧹 Limpiar cachés de apps (liberar espacio)", true);
+        final Button btnAnim1 = createDialogButton("🎞 Animaciones: Normal (1x)", false);
+        final Button btnAnim05 = createDialogButton("⚡ Animaciones: Rápidas (0.5x)", false);
+        final Button btnAnim0 = createDialogButton("🚀 Animaciones: Desactivadas (0x)", false);
+        final Button btnAnimRestore = createDialogButton("↩ Restaurar animaciones originales", false);
+        Button btnClose = createDialogButton("Cerrar", false);
+
+        boolean shizukuOk = ShizukuRunner.hasPermission();
+        btnTrim.setEnabled(shizukuOk);
+        btnAnim1.setEnabled(shizukuOk);
+        btnAnim05.setEnabled(shizukuOk);
+        btnAnim0.setEnabled(shizukuOk);
+        btnAnimRestore.setEnabled(shizukuOk && AppPreferences.hasAnimationOriginals(this));
 
         new Thread(new Runnable() {
             @Override
             public void run() {
-                // true = PRIORIDAD ALTA (sin 'nice')
-                boolean ok = ShizukuRunner.optimizePackage(MainActivity.this, item.packageName, true);
+                final String animDesc = ShizukuRunner.hasPermission()
+                    ? TvTools.describeCurrentAnimationSpeed(MainActivity.this)
+                    : "Requiere Shizuku activo";
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        tvToolsStatus.setText("Velocidad de animaciones actual: " + animDesc);
+                    }
+                });
+            }
+        }, "tools-anim-read").start();
+
+        btnTrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                btnTrim.setEnabled(false);
+                tvToolsStatus.setText("Limpiando cachés de aplicaciones...");
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final long freed = TvTools.trimAppCaches(MainActivity.this);
+                        final TvTools.DeviceHealth updated = TvTools.readDeviceHealth(MainActivity.this);
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                btnTrim.setEnabled(true);
+                                tvHealth.setText(
+                                    "• Modelo: " + updated.model + " (" + updated.primaryAbi + ")\n" +
+                                    "• Android: " + updated.androidVersion + " (SDK " + updated.sdk + ")\n" +
+                                    "• Memoria RAM libre: " + TvTools.formatBytes(updated.ramAvailBytes) + " / " + TvTools.formatBytes(updated.ramTotalBytes) + "\n" +
+                                    "• Almacenamiento libre: " + TvTools.formatBytes(updated.storageFreeBytes) + " / " + TvTools.formatBytes(updated.storageTotalBytes)
+                                );
+                                tvToolsStatus.setText(freed >= 0
+                                    ? "✅ Cachés limpiadas: liberados " + TvTools.formatBytes(freed)
+                                    : "❌ No se pudo limpiar cachés");
+                            }
+                        });
+                    }
+                }, "tools-trim-caches").start();
+            }
+        });
+
+        View.OnClickListener animPresetClick = new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String scale = (v == btnAnim0) ? "0" : (v == btnAnim05 ? "0.5" : "1");
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final boolean ok = TvTools.applyAnimationScale(MainActivity.this, scale);
+                        final String desc = TvTools.describeCurrentAnimationSpeed(MainActivity.this);
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                btnAnimRestore.setEnabled(AppPreferences.hasAnimationOriginals(MainActivity.this));
+                                tvToolsStatus.setText(ok
+                                    ? "✅ Animaciones: " + desc
+                                    : "❌ Error al cambiar animaciones");
+                            }
+                        });
+                    }
+                }, "tools-anim-write").start();
+            }
+        };
+        btnAnim1.setOnClickListener(animPresetClick);
+        btnAnim05.setOnClickListener(animPresetClick);
+        btnAnim0.setOnClickListener(animPresetClick);
+
+        btnAnimRestore.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final boolean ok = TvTools.restoreAnimationScales(MainActivity.this);
+                        final String desc = TvTools.describeCurrentAnimationSpeed(MainActivity.this);
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                btnAnimRestore.setEnabled(AppPreferences.hasAnimationOriginals(MainActivity.this));
+                                tvToolsStatus.setText(ok
+                                    ? "✅ Restaurado: " + desc
+                                    : "❌ Error al restaurar animaciones");
+                            }
+                        });
+                    }
+                }, "tools-anim-restore").start();
+            }
+        });
+
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+
+        root.addView(btnTrim);
+        root.addView(btnAnim1);
+        root.addView(btnAnim05);
+        root.addView(btnAnim0);
+        root.addView(btnAnimRestore);
+        root.addView(btnClose);
+
+        dialog.show();
+        btnTrim.requestFocus();
+    }
+
+    /**
+     * Optimiza una app individual manualmente con PRIORIDAD ALTA (sin 'nice').
+     */
+    private void optimizeSingleAppManual(final AppItem item, final View rowView) {
+        item.isCompiling = true;
+        final TextView tvStatus = rowView.findViewById(R.id.tv_app_status);
+        final TextView tvPackage = rowView.findViewById(R.id.tv_app_package);
+        final TextView tvHint = rowView.findViewById(R.id.tv_app_hint);
+        updateItemBadge(item, tvStatus);
+        tvPackage.setText(buildAppSubline(item));
+        tvHint.setVisibility(View.VISIBLE);
+        tvHint.setText("Compilando en '" + item.targetMode + "' (alta prioridad)...");
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                ShizukuRunner.optimizePackage(MainActivity.this, item.packageName, true, item.targetMode);
                 item.isCompiling = false;
-                ShizukuRunner.PackageDexState state = ShizukuRunner.getPackageDexState(item.packageName);
+                DexoptParser.PackageDexState state = ShizukuRunner.getPackageDexState(item.packageName);
                 item.isSpeed = state.isSpeed;
-                item.isNonOptimizable = (state.isCmdlineVerify || AppPreferences.isPackageExcluded(MainActivity.this, item.packageName)) && !state.isSpeed;
+                item.isSpeedProfile = state.isSpeedProfile;
                 item.currentFilter = state.filter;
+                item.isNonOptimizable = (state.isCmdlineVerify || AppPreferences.isPackageExcluded(MainActivity.this, item.packageName))
+                    && !item.satisfiesTarget();
 
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        updateItemBadge(item, tvStatus, tvHint);
+                        updateItemBadge(item, tvStatus);
+                        tvPackage.setText(buildAppSubline(item));
                         if (rowView.hasFocus()) {
                             tvHint.setVisibility(View.VISIBLE);
-                            if (item.isNonOptimizable) {
-                                tvHint.setText("No compatible con speed (debug/stub). Omitida permanentemente.");
-                            } else if (item.isSpeed) {
-                                tvHint.setText("Totalmente optimizada a máxima velocidad (modo speed ✔)");
-                            }
+                            updateItemHint(item, tvHint);
                         }
                         updateSummaryText();
                     }
@@ -689,7 +1219,6 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                // true = PRIORIDAD ALTA (sin 'nice')
                 ShizukuRunner.optimizeAllUserPackages(MainActivity.this, true, new ShizukuRunner.ProgressCallback() {
                     @Override
                     public void onProgress(final String currentPackage, final int current, final int total) {

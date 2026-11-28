@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
-    android:padding="12dp"
+    android:padding="11dp"
     android:layout_marginBottom="8dp"
     android:gravity="center_vertical"
     android:focusable="true"
@@ -17,11 +17,21 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="▶ "
-        android:textSize="18sp"
+        android:textSize="16sp"
         android:textStyle="bold"
         android:textColor="#93C5FD"
         android:visibility="gone"
-        android:layout_marginEnd="6dp" />
+        android:layout_marginEnd="4dp" />
+
+    <!-- Real App Icon -->
+    <ImageView
+        android:id="@+id/iv_app_icon"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:scaleType="fitCenter"
+        android:focusable="false"
+        android:clickable="false"
+        android:layout_marginEnd="10dp" />
 
     <!-- App Info (Left) -->
     <LinearLayout
@@ -35,8 +45,10 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Nombre de la App"
-            android:textSize="16sp"
+            android:textSize="15sp"
             android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end"
             android:textColor="@color/text_primary" />
 
         <TextView
@@ -44,7 +56,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="com.ejemplo.app"
-            android:textSize="12sp"
+            android:textSize="11sp"
+            android:singleLine="true"
+            android:ellipsize="end"
             android:textColor="@color/text_secondary"
             android:layout_marginTop="2dp" />
 
@@ -52,7 +66,7 @@
             android:id="@+id/tv_app_hint"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Pulsar [OK] para compilar con prioridad alta"
+            android:text="Pulsar [OK] para opciones y medición"
             android:textSize="11sp"
             android:textColor="@color/accent"
             android:visibility="gone"

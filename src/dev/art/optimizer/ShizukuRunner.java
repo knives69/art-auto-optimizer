@@ -2,26 +2,38 @@ package dev.art.optimizer;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
-import java.util.regex.Pattern;
+import java.util.Map;
+import java.util.Set;
 import moe.shizuku.server.IRemoteProcess;
 import moe.shizuku.server.IShizukuService;
 import rikka.shizuku.Shizuku;
 
 public class ShizukuRunner {
 
-    private static final Pattern SPEED_PATTERN = Pattern.compile(
-        "(\\[status=speed\\]|compiler.?filter[ :=]+speed([\\s]|$))",
-        Pattern.CASE_INSENSITIVE
-    );
+    private static final Set<String> STORE_INSTALLERS = new HashSet<>(Arrays.asList(
+        "com.android.vending",
+        "com.amazon.venezia",
+        "com.sec.android.app.samsungapps",
+        "com.huawei.appmarket",
+        "com.xiaomi.market",
+        "com.oppo.market",
+        "com.vivo.appstore",
+        "com.google.android.feedback"
+    ));
 
     public static class CommandResult {
         public final int exitCode;
@@ -44,16 +56,17 @@ public class ShizukuRunner {
     }
 
     public interface PackageUpdateListener {
-        void onPackageOptimized(String packageName, PackageDexState newState);
+        void onPackageOptimized(String packageName, DexoptParser.PackageDexState newState);
     }
 
     private static volatile PackageUpdateListener packageListener;
+    private static final Object SELF_COMPILE_LOCK = new Object();
 
     public static void setPackageUpdateListener(PackageUpdateListener listener) {
         packageListener = listener;
     }
 
-    public static void notifyPackageUpdated(String packageName, PackageDexState newState) {
+    public static void notifyPackageUpdated(String packageName, DexoptParser.PackageDexState newState) {
         PackageUpdateListener l = packageListener;
         if (l != null) {
             try {
@@ -114,7 +127,6 @@ public class ShizukuRunner {
                 return new CommandResult(-1, "", "Fallo al instanciar el proceso remoto");
             }
 
-            // Lectura de STDOUT
             StringBuilder stdout = new StringBuilder();
             ParcelFileDescriptor pfdOut = process.getInputStream();
             if (pfdOut != null) {
@@ -128,7 +140,6 @@ public class ShizukuRunner {
                 reader.close();
             }
 
-            // Lectura de STDERR
             StringBuilder stderr = new StringBuilder();
             ParcelFileDescriptor pfdErr = process.getErrorStream();
             if (pfdErr != null) {
@@ -150,112 +161,165 @@ public class ShizukuRunner {
         }
     }
 
-    public static class PackageDexState {
-        public final String filter;
-        public final boolean isSpeed;
-        public final boolean isCmdlineVerify;
-
-        public PackageDexState(String filter, boolean isSpeed, boolean isCmdlineVerify) {
-            this.filter = filter;
-            this.isSpeed = isSpeed;
-            this.isCmdlineVerify = isCmdlineVerify;
-        }
-    }
-
-    public static PackageDexState getPackageDexState(String packageName) {
+    /** Lectura individual con `dumpsys package <pkg>` */
+    public static DexoptParser.PackageDexState getPackageDexState(String packageName) {
         CommandResult res = exec("dumpsys", "package", packageName);
         if (res.exitCode != 0 || res.stdout.isEmpty()) {
-            return new PackageDexState("desconocido", false, false);
+            return new DexoptParser.PackageDexState("desconocido", false, false, false);
         }
-
-        String filter = "sin optimizar";
-        boolean isSpeed = false;
-        boolean isCmdlineVerify = false;
-
-        for (String line : res.stdout.split("\n")) {
-            String lower = line.toLowerCase();
-            if (lower.contains("status=") || lower.contains("compiler filter") || lower.contains("compiler-filter")) {
-                if (lower.contains("status=speed]")) {
-                    filter = "speed";
-                    isSpeed = true;
-                } else if (lower.contains("status=speed-profile]")) {
-                    filter = "speed-profile";
-                } else if (lower.contains("status=verify]")) {
-                    filter = "verify";
-                    if (lower.contains("reason=cmdline")) {
-                        isCmdlineVerify = true;
-                    }
-                } else if (lower.contains("status=run-from-apk]")) {
-                    filter = "run-from-apk";
-                } else if (lower.contains("status=quicken]")) {
-                    filter = "quicken";
-                }
-            }
-        }
-        return new PackageDexState(filter, isSpeed, isCmdlineVerify);
+        return DexoptParser.parseSingle(res.stdout, packageName);
     }
 
-    public static String getCompilerFilter(String packageName) {
-        return getPackageDexState(packageName).filter;
+    /** Lectura masiva en UNA sola llamada `dumpsys package dexopt` */
+    public static Map<String, DexoptParser.PackageDexState> getAllPackageDexStates() {
+        CommandResult res = exec("dumpsys", "package", "dexopt");
+        if (res.exitCode == 0 && !res.stdout.isEmpty()) {
+            return DexoptParser.parseAll(res.stdout);
+        }
+        return Collections.emptyMap();
     }
 
-    public static boolean isAlreadySpeed(String packageName) {
-        return getPackageDexState(packageName).isSpeed;
+    /**
+     * Ejecuta `pm compile -m <mode> -f <pkg>` y si falla recurre a `cmd package compile -m <mode> -f <pkg>`.
+     * En segundo plano (`!highPriority`) envuelve la orden en `nice -n 19`.
+     */
+    public static CommandResult runCompileCommand(String packageName, String mode, boolean highPriority) {
+        String cleanMode = "speed-profile".equals(mode) ? "speed-profile"
+                         : ("verify".equals(mode) ? "verify" : "speed");
+
+        CommandResult res;
+        if (highPriority) {
+            res = exec("pm", "compile", "-m", cleanMode, "-f", packageName);
+        } else {
+            res = exec("nice", "-n", "19", "pm", "compile", "-m", cleanMode, "-f", packageName);
+        }
+
+        if (res.exitCode == 0 && res.stdout.contains("Success")) {
+            return res;
+        }
+
+        if (highPriority) {
+            return exec("cmd", "package", "compile", "-m", cleanMode, "-f", packageName);
+        } else {
+            return exec("nice", "-n", "19", "cmd", "package", "compile", "-m", cleanMode, "-f", packageName);
+        }
     }
 
     public static boolean optimizePackage(Context context, String packageName, boolean highPriority) {
+        return optimizePackage(context, packageName, highPriority, AppPreferences.getPackageMode(context, packageName));
+    }
+
+    public static boolean optimizePackage(Context context, String packageName, boolean highPriority, String mode) {
         if (!hasPermission()) {
             AppLog.log(context, "[ERROR] " + packageName + ": Shizuku sin permisos");
             return false;
         }
 
-        // 1. Comprobación rápida para no hacer llamadas a lo tonto
-        PackageDexState state = getPackageDexState(packageName);
-        if (state.isSpeed) {
-            AppLog.log(context, "[SKIP] " + packageName + " ya está en modo 'speed'");
+        String targetMode = "speed-profile".equals(mode) ? "speed-profile" : "speed";
+
+        long updateTime = 0L;
+        try {
+            PackageInfo pi = context.getPackageManager().getPackageInfo(packageName, 0);
+            updateTime = pi.lastUpdateTime;
+        } catch (Throwable ignored) {}
+
+        // 1. Comprobación rápida antes de compilar
+        DexoptParser.PackageDexState state = getPackageDexState(packageName);
+        if (state.satisfiesTarget(targetMode)) {
+            AppPreferences.setPackageExcluded(context, packageName, false, updateTime);
+            AppPreferences.setLastCompiledUpdateTime(context, packageName, updateTime);
+            AppLog.log(context, "[SKIP] " + packageName + " ya está en modo '" + state.filter + "'");
+            notifyPackageUpdated(packageName, state);
             return true;
         }
 
-        // 2. Si NO es prioridad alta (es automático de fondo), comprobar condiciones de carga
+        // 2. Condiciones de seguridad en segundo plano
         if (!highPriority && !SystemLoadMonitor.isSafeToOptimize(context)) {
-            AppLog.log(context, "[ESPERA] " + packageName + ": Pospuesto por pantalla apagada o CPU ocupada.");
+            AppLog.log(context, "[ESPERA] " + packageName + ": Pospuesto por reposo o CPU ocupada.");
             return false;
         }
 
         if (highPriority) {
-            AppLog.log(context, "[MANUAL] Compilando " + packageName + " a MÁXIMA PRIORIDAD (sin 'nice')...");
+            AppLog.log(context, "[MANUAL] Compilando " + packageName + " en '" + targetMode + "' (MÁXIMA PRIORIDAD)...");
         } else {
-            AppLog.log(context, "[FONDO] Compilando " + packageName + " en modo 'speed' con prioridad baja (nice 19)...");
+            AppLog.log(context, "[FONDO] Compilando " + packageName + " en '" + targetMode + "' (nice 19)...");
         }
 
-        // 3. Detener la aplicación para que no haya archivos bloqueados
+        // 3. Detener la aplicación para liberar dex/vdex bloqueados
         exec("am", "force-stop", packageName);
 
-        // 4. Compilación:
-        //    - Manual (highPriority): comando directo (sin nice) para máxima velocidad de compilación
-        //    - Automático (fondo): envuelto en 'nice -n 19' para cero tirones en el sistema
-        CommandResult compileRes;
-        if (highPriority) {
-            compileRes = exec("cmd", "package", "compile", "-m", "speed", "-f", packageName);
-        } else {
-            compileRes = exec("nice", "-n", "19", "cmd", "package", "compile", "-m", "speed", "-f", packageName);
-        }
+        // 4. Compilar (pm compile -> fallback cmd package compile)
+        CommandResult compileRes = runCompileCommand(packageName, targetMode, highPriority);
 
-        // 5. Verificar resultado final
-        PackageDexState newState = getPackageDexState(packageName);
-        if (newState.isSpeed) {
-            AppPreferences.setPackageExcluded(context, packageName, false);
-            AppLog.log(context, "[ÉXITO] " + packageName + " compilado correctamente en 'speed'");
+        // 5. Verificar resultado real en ART
+        DexoptParser.PackageDexState newState = getPackageDexState(packageName);
+        if (newState.satisfiesTarget(targetMode)) {
+            AppPreferences.setPackageExcluded(context, packageName, false, updateTime);
+            AppPreferences.setLastCompiledUpdateTime(context, packageName, updateTime);
+            AppLog.log(context, "[ÉXITO] " + packageName + " compilado en '" + newState.filter + "'");
             notifyPackageUpdated(packageName, newState);
             return true;
         } else {
-            // Regla general: Si tras forzar compilación a speed la app NO alcanza el estado speed,
-            // se clasifica inmediatamente como NO optimizable (stub, debuggable, restricción de ART, etc.).
-            // Se persiste como OMITIDA, actualiza la UI de inmediato y se descarta de futuros barridos.
-            AppPreferences.setPackageExcluded(context, packageName, true);
-            AppLog.log(context, "[OMITIDA] " + packageName + " no admite modo speed (estado: " + newState.filter + "). Marcada como omitida.");
+            AppPreferences.setPackageExcluded(context, packageName, true, updateTime);
+            AppLog.log(context, "[OMITIDA] " + packageName + " no admite '" + targetMode + "' (estado: " + newState.filter + "). Marcada como omitida.");
             notifyPackageUpdated(packageName, newState);
             return false;
+        }
+    }
+
+    /**
+     * Auto-compila nuestra propia app (una sola vez por versión/actualización) en segundo plano.
+     * Nunca hace force-stop de nosotros mismos y solo corre si no es compilación debuggable.
+     */
+    public static void trySelfCompileAsync(final Context context) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (SELF_COMPILE_LOCK) {
+                    try {
+                        if (!hasPermission()) return;
+                        String ownPkg = context.getPackageName();
+                        PackageManager pm = context.getPackageManager();
+                        PackageInfo pi = pm.getPackageInfo(ownPkg, 0);
+                        ApplicationInfo ai = pi.applicationInfo;
+                        if (ai != null && (ai.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                            return;
+                        }
+                        long verCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+                        long updTime = pi.lastUpdateTime;
+                        if (AppPreferences.isSelfCompiled(context, verCode, updTime)) {
+                            return;
+                        }
+
+                        DexoptParser.PackageDexState current = getPackageDexState(ownPkg);
+                        if (current.isSpeed) {
+                            AppPreferences.markSelfCompiled(context, verCode, updTime);
+                            return;
+                        }
+
+                        CommandResult res = runCompileCommand(ownPkg, "speed", false);
+                        DexoptParser.PackageDexState after = getPackageDexState(ownPkg);
+                        if (after.isSpeed || (res.exitCode == 0 && res.stdout.contains("Success"))) {
+                            AppPreferences.markSelfCompiled(context, verCode, updTime);
+                            AppLog.log(context, "[AUTO] ART Auto-Optimizer auto-compilado a 'speed' ✔");
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }, "art-self-compile").start();
+    }
+
+    private static String getInstallerPackage(PackageManager pm, String pkg) {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                return pm.getInstallSourceInfo(pkg).getInstallingPackageName();
+            } else {
+                @SuppressWarnings("deprecation")
+                String installer = pm.getInstallerPackageName(pkg);
+                return installer;
+            }
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -266,39 +330,82 @@ public class ShizukuRunner {
         CommandResult listRes = exec("pm", "list", "packages", "-3");
         if (listRes.exitCode != 0) return list;
 
+        // UNA sola llamada para todas las apps (20x+ más rápido)
+        Map<String, DexoptParser.PackageDexState> allStates = getAllPackageDexStates();
+
         PackageManager pm = context.getPackageManager();
         String myPkg = context.getPackageName();
 
         for (String line : listRes.stdout.split("\n")) {
             line = line.trim();
-            if (line.startsWith("package:")) {
-                String pkg = line.substring(8).trim();
-                if (!pkg.isEmpty() && !pkg.equals(myPkg)) {
-                    String label = pkg;
-                    try {
-                        ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-                        CharSequence cs = pm.getApplicationLabel(ai);
-                        if (cs != null && !cs.toString().trim().isEmpty()) {
-                            label = cs.toString();
-                        }
-                    } catch (Throwable ignored) {}
+            if (!line.startsWith("package:")) continue;
 
-                    PackageDexState state = getPackageDexState(pkg);
-                    boolean isExcluded = AppPreferences.isPackageExcluded(context, pkg);
-                    boolean isNonOptimizable = (state.isCmdlineVerify || state.filter.equals("run-from-apk") || isExcluded) && !state.isSpeed;
-                    list.add(new AppItem(pkg, label, state.isSpeed, isNonOptimizable, state.filter));
+            String pkg = line.substring(8).trim();
+            if (pkg.isEmpty() || pkg.equals(myPkg)) continue;
+
+            String label = pkg;
+            Drawable icon = null;
+            boolean isSideloaded = true;
+            long lastUpdateTime = 0L;
+            long versionCode = 0L;
+
+            try {
+                PackageInfo pi = pm.getPackageInfo(pkg, 0);
+                lastUpdateTime = pi.lastUpdateTime;
+                versionCode = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+                ApplicationInfo ai = pi.applicationInfo;
+                if (ai != null) {
+                    CharSequence cs = pm.getApplicationLabel(ai);
+                    if (cs != null && !cs.toString().trim().isEmpty()) {
+                        label = cs.toString();
+                    }
+                    icon = pm.getApplicationIcon(ai);
                 }
+                String installer = getInstallerPackage(pm, pkg);
+                if (installer != null && STORE_INSTALLERS.contains(installer)) {
+                    isSideloaded = false;
+                }
+            } catch (Throwable ignored) {}
+
+            DexoptParser.PackageDexState state = allStates.get(pkg);
+            if (state == null) {
+                state = getPackageDexState(pkg);
             }
+
+            String targetMode = AppPreferences.getPackageMode(context, pkg);
+            boolean isExcluded = AppPreferences.isPackageExcludedForUpdate(context, pkg, lastUpdateTime);
+            boolean satisfies = state.satisfiesTarget(targetMode);
+            boolean isNonOptimizable = (state.isCmdlineVerify || isExcluded) && !satisfies;
+
+            String launchSummary = AppPreferences.getFormattedLaunchBenchmark(context, pkg, versionCode, lastUpdateTime);
+
+            list.add(new AppItem(
+                pkg,
+                label,
+                isSideloaded,
+                lastUpdateTime,
+                versionCode,
+                state.isSpeed,
+                state.isSpeedProfile,
+                isNonOptimizable,
+                state.filter,
+                targetMode,
+                launchSummary,
+                icon
+            ));
         }
 
-        // Ordenar: primero las pendientes de compilar, luego las no optimizables, luego las ya en speed
+        // Ordenar: 1) Pendientes (externas primero), 2) Omitidas, 3) Optimizadas
         Collections.sort(list, new Comparator<AppItem>() {
             @Override
             public int compare(AppItem a, AppItem b) {
-                int scoreA = a.isSpeed ? 2 : (a.isNonOptimizable ? 1 : 0);
-                int scoreB = b.isSpeed ? 2 : (b.isNonOptimizable ? 1 : 0);
+                int scoreA = a.satisfiesTarget() ? 2 : (a.isNonOptimizable ? 1 : 0);
+                int scoreB = b.satisfiesTarget() ? 2 : (b.isNonOptimizable ? 1 : 0);
                 if (scoreA != scoreB) {
                     return Integer.compare(scoreA, scoreB);
+                }
+                if (scoreA == 0 && a.isSideloaded != b.isSideloaded) {
+                    return a.isSideloaded ? -1 : 1;
                 }
                 return a.label.compareToIgnoreCase(b.label);
             }
@@ -329,32 +436,36 @@ public class ShizukuRunner {
                 callback.onProgress(item.packageName, i + 1, total);
             }
 
-            if (item.isSpeed) {
+            if (item.satisfiesTarget()) {
                 skippedCount++;
-                AppLog.log(context, "[OK] (" + (i + 1) + "/" + total + ") " + item.label + " ya en speed");
+                AppLog.log(context, "[OK] (" + (i + 1) + "/" + total + ") " + item.label + " ya en " + item.currentFilter);
             } else if (item.isNonOptimizable) {
                 skippedCount++;
-                AppLog.log(context, "[OMITIDA] (" + (i + 1) + "/" + total + ") " + item.label + " no admite speed (verify/debug)");
+                AppLog.log(context, "[OMITIDA] (" + (i + 1) + "/" + total + ") " + item.label + " marcada como no optimizable");
             } else {
                 if (!highPriority && !SystemLoadMonitor.isSafeToOptimize(context)) {
-                    AppLog.log(context, "[PAUSA] Sistema ocupado o pantalla apagada. Pausando barrido.");
+                    AppLog.log(context, "[PAUSA] Sistema ocupado o TV en reposo. Pausando barrido.");
                     break;
                 }
 
-                boolean ok = optimizePackage(context, item.packageName, highPriority);
+                boolean ok = optimizePackage(context, item.packageName, highPriority, item.targetMode);
                 if (ok) {
                     optimizedCount++;
-                    item.isSpeed = true;
-                    item.currentFilter = "speed";
+                    if ("speed-profile".equals(item.targetMode)) {
+                        item.isSpeedProfile = true;
+                        item.currentFilter = "speed-profile";
+                    } else {
+                        item.isSpeed = true;
+                        item.currentFilter = "speed";
+                    }
                 }
 
-                // Si es fondo, pausa de enfriamiento; si es manual prioritario, pausa mínima de 1 seg
                 try {
-                    Thread.sleep(highPriority ? 1000 : 3000);
+                    Thread.sleep(highPriority ? 800 : 2500);
                 } catch (InterruptedException ignored) {}
             }
         }
 
-        AppLog.log(context, "--- Finalizado: " + optimizedCount + " compiladas, " + skippedCount + " ya estaban en speed ---");
+        AppLog.log(context, "--- Finalizado: " + optimizedCount + " compiladas, " + skippedCount + " ya listas/omitidas ---");
     }
 }

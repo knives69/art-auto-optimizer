@@ -83,16 +83,37 @@
                 android:nextFocusRight="@+id/container_apps"
                 android:layout_marginBottom="6dp" />
 
-            <Button
-                android:id="@+id/btn_refresh_list"
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="34dp"
-                android:text="🔄 Actualizar Estado de Apps"
-                android:textSize="12sp"
-                android:textColor="#E0E7FF"
-                android:background="@drawable/selector_item_tv"
-                android:focusable="true"
-                android:nextFocusRight="@+id/container_apps" />
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_refresh_list"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:text="🔄 Actualizar"
+                    android:textSize="12sp"
+                    android:textColor="#E0E7FF"
+                    android:background="@drawable/selector_item_tv"
+                    android:focusable="true"
+                    android:nextFocusRight="@+id/btn_tools"
+                    android:layout_marginEnd="6dp" />
+
+                <Button
+                    android:id="@+id/btn_tools"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:text="🛠 Herramientas"
+                    android:textSize="12sp"
+                    android:textColor="#E0E7FF"
+                    android:background="@drawable/selector_item_tv"
+                    android:focusable="true"
+                    android:nextFocusLeft="@+id/btn_refresh_list"
+                    android:nextFocusRight="@+id/container_apps" />
+            </LinearLayout>
 
             <ProgressBar
                 android:id="@+id/progress_bar"
@@ -310,37 +331,58 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <RelativeLayout
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
             android:layout_marginBottom="8dp">
 
             <TextView
                 android:id="@+id/tv_apps_header"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Aplicaciones de Usuario"
+                android:text="Aplicaciones"
                 android:textSize="16sp"
                 android:textStyle="bold"
-                android:textColor="@color/text_primary" />
+                android:textColor="@color/text_primary"
+                android:layout_marginEnd="10dp" />
+
+            <TextView
+                android:id="@+id/btn_filter_apps"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Filtro: Todas"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:textColor="#E0E7FF"
+                android:background="@drawable/selector_item_tv"
+                android:focusable="true"
+                android:clickable="true"
+                android:nextFocusDown="@+id/container_apps"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp" />
 
             <TextView
                 android:id="@+id/tv_apps_summary"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_alignParentEnd="true"
+                android:layout_weight="1"
+                android:gravity="end"
                 android:text="Cargando estado..."
                 android:textSize="13sp"
                 android:textColor="@color/accent" />
-        </RelativeLayout>
+        </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Navega con [ARRIBA] y [ABAJO]. Pulsa [OK] sobre cualquier app pendiente para compilarla a máxima velocidad. Pulsa [IZQUIERDA] para ir al panel de controles."
+            android:text="Navega con [ARRIBA] y [ABAJO]. Pulsa [OK] en cualquier app para compilar, cambiar modo o medir velocidad."
             android:textSize="12sp"
             android:textColor="@color/text_secondary"
-            android:layout_marginBottom="12dp" />
+            android:layout_marginBottom="10dp" />
 
         <ScrollView
             android:id="@+id/scroll_right_apps"
