@@ -7,6 +7,7 @@ import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
 import android.os.Build;
+import android.os.PersistableBundle;
 
 public class ArtJobService extends JobService {
 
@@ -46,9 +47,39 @@ public class ArtJobService extends JobService {
         }
     }
 
+    public static void schedulePackageCompile(Context context, String packageName) {
+        try {
+            JobScheduler js = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js == null) return;
+
+            ComponentName component = new ComponentName(context, ArtJobService.class);
+            int jobId = 3000 + Math.abs(packageName.hashCode() % 10000);
+
+            PersistableBundle extras = new PersistableBundle();
+            extras.putString("package", packageName);
+
+            JobInfo.Builder builder = new JobInfo.Builder(jobId, component)
+                .setExtras(extras)
+                .setOverrideDeadline(4000L)
+                .setMinimumLatency(1500L);
+
+            js.schedule(builder.build());
+            AppLog.log(context, "[JOBSCHEDULER] Tarea de compilación encolada para: " + packageName);
+        } catch (Throwable t) {
+            AppLog.log(context, "[JOBSCHEDULER] Fallo al encolar paquete: " + t.getMessage());
+        }
+    }
+
     @Override
     public boolean onStartJob(final JobParameters params) {
-        if (!AppPreferences.isDailyMaintenanceEnabled(this)) {
+        final String targetPkg;
+        if (params.getExtras() != null) {
+            targetPkg = params.getExtras().getString("package", null);
+        } else {
+            targetPkg = null;
+        }
+
+        if (targetPkg == null && !AppPreferences.isDailyMaintenanceEnabled(this)) {
             jobFinished(params, false);
             return false;
         }
@@ -57,22 +88,44 @@ public class ArtJobService extends JobService {
             @Override
             public void run() {
                 try {
-                    // Esperar a que el IPC de Shizuku esté listo si el proceso acaba de arrancar en segundo plano
-                    if (!ShizukuRunner.waitForBinder(5000)) {
-                        AppLog.log(ArtJobService.this, "[JOBSCHEDULER] Shizuku sin conexión/permisos en segundo plano. Reintentando...");
+                    if (!ShizukuRunner.waitForBinder(8000)) {
+                        AppLog.log(ArtJobService.this, "[JOBSCHEDULER] Shizuku sin conexión/permisos en segundo plano.");
                         jobFinished(params, true);
                         return;
                     }
 
+                    if (targetPkg != null) {
+                        int scope = AppPreferences.getAutoScope(ArtJobService.this);
+                        if (scope == AppPreferences.SCOPE_SIDELOADED && !ShizukuRunner.isPackageSideloaded(ArtJobService.this, targetPkg)) {
+                            AppLog.log(ArtJobService.this, "[JOBSCHEDULER] " + targetPkg + " es de tienda (alcance: solo sideloaded).");
+                            jobFinished(params, false);
+                            return;
+                        }
+
+                        if (!SystemLoadMonitor.isSafeToOptimizeForInstall(ArtJobService.this)) {
+                            AppLog.log(ArtJobService.this, "[JOBSCHEDULER] Sistema ocupado para instalar " + targetPkg + ". Reintentando...");
+                            jobFinished(params, true);
+                            return;
+                        }
+
+                        String mode = AppPreferences.getPackageMode(ArtJobService.this, targetPkg);
+                        ShizukuRunner.optimizePackage(ArtJobService.this, targetPkg, false, mode, "install");
+                        jobFinished(params, false);
+                        return;
+                    }
+
+                    // Tarea de mantenimiento diario
                     if (!SystemLoadMonitor.isSafeToOptimize(ArtJobService.this)) {
-                        AppLog.log(ArtJobService.this, "[JOBSCHEDULER] Sistema ocupado. Reprogramando para reintentar más tarde.");
+                        AppLog.log(ArtJobService.this, "[JOBSCHEDULER] Sistema ocupado o reposo. Reprogramando para reintentar más tarde.");
                         jobFinished(params, true);
                         return;
                     }
 
                     AppLog.log(ArtJobService.this, "[JOBSCHEDULER] Condiciones ideales. Iniciando mantenimiento de fondo...");
-                    // Falso = prioridad baja (nice 19) para segundo plano
-                    ShizukuRunner.optimizeAllUserPackages(ArtJobService.this, false, null);
+                    int scope = AppPreferences.getAutoScope(ArtJobService.this);
+                    int compiled = ShizukuRunner.runMaintenanceSweep(ArtJobService.this, scope, "daily");
+                    AppPreferences.setLastMaintenanceResult(ArtJobService.this, System.currentTimeMillis(),
+                        compiled > 0 ? (compiled + " apps optimizadas") : "Todas al día");
                     jobFinished(params, false);
                 } catch (Throwable t) {
                     AppLog.log(ArtJobService.this, "[JOBSCHEDULER] Error: " + t.getMessage());

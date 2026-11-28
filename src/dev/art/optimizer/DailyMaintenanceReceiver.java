@@ -70,8 +70,10 @@ public class DailyMaintenanceReceiver extends BroadcastReceiver {
                         AppLog.log(context, "[MANTENIMIENTO] Sistema ocupado. Pospuesto.");
                         return;
                     }
-                    // Falso = prioridad baja (nice 19) para segundo plano
-                    ShizukuRunner.optimizeAllUserPackages(context, false, null);
+                    int scope = AppPreferences.getAutoScope(context);
+                    int compiled = ShizukuRunner.runMaintenanceSweep(context, scope, "daily");
+                    AppPreferences.setLastMaintenanceResult(context, System.currentTimeMillis(),
+                        compiled > 0 ? (compiled + " apps optimizadas") : "Todas al día");
                 }
             }, "art-daily-optimizer").start();
         }

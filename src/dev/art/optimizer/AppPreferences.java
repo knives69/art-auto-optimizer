@@ -2,10 +2,14 @@ package dev.art.optimizer;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class AppPreferences {
     private static final String PREF_NAME = "art_optimizer_prefs";
@@ -15,6 +19,10 @@ public class AppPreferences {
     private static final String KEY_AVOID_HEAVY_TASKS = "avoid_heavy_tasks";
     private static final String KEY_EXCLUDED_PACKAGES = "excluded_packages";
     private static final String KEY_FILTER_MODE = "app_filter_mode";
+    private static final String KEY_AUTO_SCOPE = "auto_scope";
+    private static final String KEY_AUTO_HISTORY = "auto_compile_history";
+    private static final String KEY_LAST_MAINT_TIME = "last_maint_time";
+    private static final String KEY_LAST_MAINT_SUMMARY = "last_maint_summary";
 
     private static final String KEY_MODE_PREFIX = "pkg_mode_";
     private static final String KEY_EXCLUDED_TIME_PREFIX = "pkg_excl_time_";
@@ -35,6 +43,9 @@ public class AppPreferences {
     public static final int FILTER_ALL = 0;
     public static final int FILTER_SIDELOADED = 1;
     public static final int FILTER_PENDING = 2;
+
+    public static final int SCOPE_SIDELOADED = 0;
+    public static final int SCOPE_ALL = 1;
 
     private static SharedPreferences getPrefs(Context context) {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
@@ -78,6 +89,64 @@ public class AppPreferences {
 
     public static void setFilterMode(Context context, int mode) {
         getPrefs(context).edit().putInt(KEY_FILTER_MODE, mode).apply();
+    }
+
+    public static int getAutoScope(Context context) {
+        return getPrefs(context).getInt(KEY_AUTO_SCOPE, SCOPE_SIDELOADED);
+    }
+
+    public static void setAutoScope(Context context, int scope) {
+        getPrefs(context).edit().putInt(KEY_AUTO_SCOPE, scope).apply();
+    }
+
+    public static long getLastMaintenanceTime(Context context) {
+        return getPrefs(context).getLong(KEY_LAST_MAINT_TIME, 0L);
+    }
+
+    public static String getLastMaintenanceSummary(Context context) {
+        return getPrefs(context).getString(KEY_LAST_MAINT_SUMMARY, "Ninguno aún");
+    }
+
+    public static void setLastMaintenanceResult(Context context, long time, String summary) {
+        getPrefs(context).edit()
+            .putLong(KEY_LAST_MAINT_TIME, time)
+            .putString(KEY_LAST_MAINT_SUMMARY, summary != null ? summary : "")
+            .apply();
+    }
+
+    public static synchronized void addCompileHistoryEntry(Context context, String pkg, String label, String filter, boolean success, String trigger) {
+        List<CompileHistoryItem> list = getCompileHistory(context);
+        CompileHistoryItem newItem = new CompileHistoryItem(pkg, label, filter, System.currentTimeMillis(), success, trigger);
+        list.add(0, newItem);
+        while (list.size() > 30) {
+            list.remove(list.size() - 1);
+        }
+        JSONArray arr = new JSONArray();
+        for (CompileHistoryItem item : list) {
+            arr.put(item.toJsonObject());
+        }
+        getPrefs(context).edit().putString(KEY_AUTO_HISTORY, arr.toString()).apply();
+    }
+
+    public static List<CompileHistoryItem> getCompileHistory(Context context) {
+        List<CompileHistoryItem> list = new ArrayList<>();
+        String raw = getPrefs(context).getString(KEY_AUTO_HISTORY, null);
+        if (raw == null || raw.isEmpty()) return list;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj != null) {
+                    CompileHistoryItem item = CompileHistoryItem.fromJsonObject(obj);
+                    if (item != null) list.add(item);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return list;
+    }
+
+    public static void clearCompileHistory(Context context) {
+        getPrefs(context).edit().remove(KEY_AUTO_HISTORY).apply();
     }
 
     public static String getPackageMode(Context context, String packageName) {

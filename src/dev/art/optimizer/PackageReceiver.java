@@ -51,25 +51,32 @@ public class PackageReceiver extends BroadcastReceiver {
         }
 
         AppLog.log(context, "[EVENTO] App instalada o actualizada: " + packageName);
-        // Al instalarse/actualizarse limpiamos exclusión previa para reevaluar la nueva versión
         AppPreferences.setPackageExcluded(context, packageName, false);
+
+        int scope = AppPreferences.getAutoScope(context);
+        if (scope == AppPreferences.SCOPE_SIDELOADED && !ShizukuRunner.isPackageSideloaded(context, packageName)) {
+            AppLog.log(context, "[AUTO-INSTALL] " + packageName + " es de tienda (omitida por alcance: solo sideloaded).");
+            return;
+        }
+
+        // Programar en JobScheduler para ejecución protegida sin límite de broadcast receiver
+        ArtJobService.schedulePackageCompile(context, packageName);
 
         final PendingResult pendingResult = goAsync();
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    if (!ShizukuRunner.waitForBinder(5000)) {
+                    if (!ShizukuRunner.waitForBinder(8000)) {
                         AppLog.log(context, "[AUTO-INSTALL] " + packageName + ": Shizuku no disponible.");
                         return;
                     }
                     try {
-                        Thread.sleep(3000);
+                        Thread.sleep(2500);
                     } catch (InterruptedException ignored) {}
 
                     String mode = AppPreferences.getPackageMode(context, packageName);
-                    // Falso = modo segundo plano (con nice 19 para cero lag)
-                    ShizukuRunner.optimizePackage(context, packageName, false, mode);
+                    ShizukuRunner.optimizePackage(context, packageName, false, mode, "install");
                 } finally {
                     pendingResult.finish();
                 }

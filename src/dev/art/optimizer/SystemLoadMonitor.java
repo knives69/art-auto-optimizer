@@ -97,6 +97,30 @@ public class SystemLoadMonitor {
     }
 
     /**
+     * Comprobación permisiva para instalaciones recién completadas:
+     * El usuario suele estar delante de la TV, por lo que una carga transitoria
+     * generada por el instalador no debe abortar la optimización automática.
+     */
+    public static boolean isSafeToOptimizeForInstall(Context context) {
+        if (getBatteryLevel(context) < 15 && !PackageReceiver.isDeviceCharging(context)) {
+            AppLog.log(context, "[AUTO-INSTALL] Batería baja (<15%). Pospuesto.");
+            return false;
+        }
+
+        if (!AppPreferences.isOptimizeOnSuspendEnabled(context) && !isScreenOn(context)) {
+            AppLog.log(context, "[AUTO-INSTALL] TV en reposo. Pospuesto hasta encendido.");
+            return false;
+        }
+
+        if (AppPreferences.isAvoidHeavyTasks(context) && !isThermalCool(context)) {
+            AppLog.log(context, "[AUTO-INSTALL] Dispositivo caliente. Pospuesto.");
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * Evalúa si el momento es seguro para optimizar sin molestar al usuario:
      * - Carga de CPU moderada (no jugando a un juego pesado).
      * - Batería superior al 15% (para no apagar el dispositivo).

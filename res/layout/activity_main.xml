@@ -256,6 +256,70 @@
                     android:focusable="false"
                     android:clickable="false" />
             </LinearLayout>
+
+            <!-- Fila 5: Alcance de Auto-Optimización -->
+            <LinearLayout
+                android:id="@+id/row_auto_scope"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:focusable="true"
+                android:nextFocusRight="@+id/container_apps"
+                android:background="@drawable/selector_row_tv"
+                android:padding="4dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Alcance auto"
+                    android:textSize="12sp"
+                    android:textColor="@color/text_primary" />
+                <TextView
+                    android:id="@+id/tv_auto_scope_val"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Solo Externas"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/accent" />
+            </LinearLayout>
+
+            <!-- Fila 6: Historial de Auto-Optimizaciones -->
+            <LinearLayout
+                android:id="@+id/row_auto_history"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:focusable="true"
+                android:nextFocusRight="@+id/container_apps"
+                android:background="@drawable/selector_row_tv"
+                android:padding="4dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="📜 Historial auto"
+                    android:textSize="12sp"
+                    android:textColor="@color/text_primary" />
+                <TextView
+                    android:id="@+id/tv_auto_history_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0 eventos"
+                    android:textSize="11sp"
+                    android:textColor="@color/text_secondary" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tv_last_maintenance_info"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="10sp"
+                android:textColor="@color/text_secondary"
+                android:layout_marginTop="3dp"
+                android:text="Último barrido: Ninguno aún" />
         </LinearLayout>
 
         <!-- Logs Card: Ocupa todo el espacio vertical restante (100% visible sin cortes en TV) -->

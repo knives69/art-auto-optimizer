@@ -30,8 +30,12 @@ En televisores y reproductores multimedia, la mayoría de aplicaciones descargad
 
 ---
 
-## ✨ Características Principales (v2.0.0)
+## ✨ Características Principales (v2.1.0)
 
+* ⚡ **Auto-Mantenimiento Inteligente al Abrir:** Comprueba en tiempo real si hay aplicaciones actualizadas o pendientes y las compila automáticamente en segundo plano (`nice -n 19`) sin congelar la interfaz ni bloquear el mando de la TV.
+* 📜 **Historial Persistente de Compilaciones (Últimos 30 eventos):** Registro duradero en memoria con fecha, hora relativa, resultado (`✔` / `✖`), filtro aplicado y origen del evento (`Instalación`, `Diario`, `Al abrir` o `Manual`).
+* 🎯 **Selector de Alcance de Auto-Optimización:** Permite elegir entre optimizar únicamente aplicaciones externas/sideloaded (**Recomendado**, por defecto) o todas las aplicaciones de usuario instaladas.
+* 📦 **Encolado Robusto en `JobScheduler` y Gestión de Carga en Instalación:** Evita timeouts y muertes prematuras del `BroadcastReceiver` al instalar APKs pesadas mediante tareas en segundo plano protegidas por el sistema y tolerancia a picos temporales de CPU del instalador.
 * ⚡ **Lectura Instantánea Multi-ABI (`dumpsys package dexopt`):** Escanea el estado de todas las aplicaciones en **una sola llamada** (~20x más rápido) ignorando estados internos `kOat*` y tomando el filtro mínimo entre ABIs (`arm` / `arm64`).
 * 🚀 **Compilación Dual (`speed` o `speed-profile`):** Selecciona por aplicación entre rendimiento nativo máximo (`✔ SPEED`) o perfil guiado para ahorrar espacio (`✔ PERFIL`), usando `pm compile` con respaldo automático a `cmd package compile`.
 * ⏱ **Benchmark Real de Arranque (`am start -W -S`):** Mide la mediana de 3 arranques en frío **Antes vs Después** de optimizar (ej. `⚡ 3.44s → 2.58s (-25%)`) con protección automática ante interrupciones.
@@ -39,7 +43,6 @@ En televisores y reproductores multimedia, la mayoría de aplicaciones descargad
   * Diagnóstico completo en vivo (Modelo, Android/SDK, arquitectura ABI, RAM libre y almacenamiento).
   * **Limpiar cachés (`pm trim-caches`):** Libera espacio al instante sin borrar sesiones ni datos de apps.
   * **Velocidad de Animaciones (`1x` / `0.5x` / `0x`):** Acelera las transiciones del menú con copia de seguridad y restauración de valores originales (con protección especial para Fire OS).
-* 📦 **Detección Tienda vs Externa (Sideloaded) + Iconos Reales:** Identifica automáticamente apps externas y permite filtrar entre **Todas**, **Externas** o **Pendientes**.
 * 🔄 **Auto-Compilación Propia y Eventos Limpios:** Se auto-optimiza en segundo plano una vez por versión y filtra actualizaciones duplicadas (`EXTRA_REPLACING`).
 * 🌙 **Segundo Plano Sin Tirones (`nice -n 19`) + Monitor Térmico/CPU:** Pausa automáticamente si hay alta carga o temperatura elevada y respeta el ajuste **Optimizar en reposo (suspend)**.
 * 🕒 **Mantenimiento Diario con `JobScheduler`:** Planificación nativa cada 24 horas y tras reinicio.

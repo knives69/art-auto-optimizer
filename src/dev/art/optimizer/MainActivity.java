@@ -46,6 +46,12 @@ public class MainActivity extends Activity implements AppLog.LogListener {
     private Switch switchAvoidHeavy;
     private View rowDaily;
     private Switch switchDaily;
+    private View rowAutoScope;
+    private TextView tvAutoScopeVal;
+    private View rowAutoHistory;
+    private TextView tvAutoHistoryBadge;
+    private TextView tvLastMaintenanceInfo;
+    private volatile boolean isCatchupRunning = false;
 
     // Panel derecho: Filtro y listado vertical scrolleable para apps
     private TextView btnFilterApps;
@@ -164,6 +170,33 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             }
         }, AppPreferences.isDailyMaintenanceEnabled(this));
 
+        rowAutoScope = findViewById(R.id.row_auto_scope);
+        tvAutoScopeVal = findViewById(R.id.tv_auto_scope_val);
+        rowAutoHistory = findViewById(R.id.row_auto_history);
+        tvAutoHistoryBadge = findViewById(R.id.tv_auto_history_badge);
+        tvLastMaintenanceInfo = findViewById(R.id.tv_last_maintenance_info);
+
+        updateAutoMaintenanceUI();
+
+        rowAutoScope.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int cur = AppPreferences.getAutoScope(MainActivity.this);
+                int next = cur == AppPreferences.SCOPE_SIDELOADED ? AppPreferences.SCOPE_ALL : AppPreferences.SCOPE_SIDELOADED;
+                AppPreferences.setAutoScope(MainActivity.this, next);
+                updateAutoMaintenanceUI();
+                String label = next == AppPreferences.SCOPE_SIDELOADED ? "Solo Sideloaded / Externas" : "Todas las aplicaciones";
+                AppLog.log(MainActivity.this, "[ALCANCE] Auto-optimización cambiada a: " + label);
+            }
+        });
+
+        rowAutoHistory.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCompileHistoryDialog();
+            }
+        });
+
         // Enlace desde el panel izquierdo hacia la lista con la flecha DERECHA del mando
         View.OnKeyListener leftPanelKeyListener = new View.OnKeyListener() {
             @Override
@@ -186,6 +219,8 @@ public class MainActivity extends Activity implements AppLog.LogListener {
         setupLeftFocusable(rowAllowSuspend, leftPanelKeyListener);
         setupLeftFocusable(rowAvoidHeavy, leftPanelKeyListener);
         setupLeftFocusable(rowDaily, leftPanelKeyListener);
+        setupLeftFocusable(rowAutoScope, leftPanelKeyListener);
+        setupLeftFocusable(rowAutoHistory, leftPanelKeyListener);
         setupLeftFocusable(btnShizukuAuth, leftPanelKeyListener);
         setupLeftFocusable(btnClearLogs, leftPanelKeyListener);
 
@@ -466,6 +501,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
             }
         });
         updateShizukuUI();
+        updateAutoMaintenanceUI();
         tvLogs.setText(AppLog.getLogs(this));
         TvTools.restorePendingAsync(this);
         loadAppsAsync();
@@ -532,6 +568,8 @@ public class MainActivity extends Activity implements AppLog.LogListener {
                     public void run() {
                         allLoadedApps = apps != null ? apps : new ArrayList<AppItem>();
                         applyFilterAndRender();
+                        updateAutoMaintenanceUI();
+                        checkAndRunAutoCatchupAsync();
                     }
                 });
             }
@@ -1211,6 +1249,7 @@ public class MainActivity extends Activity implements AppLog.LogListener {
      * Optimiza todas las apps pendientes manualmente con PRIORIDAD ALTA (sin 'nice').
      */
     private void runManualBatchOptimization() {
+        isCatchupRunning = false;
         btnOptimizeNow.setEnabled(false);
         progressBar.setVisibility(View.VISIBLE);
         tvProgressStatus.setVisibility(View.VISIBLE);
@@ -1242,6 +1281,216 @@ public class MainActivity extends Activity implements AppLog.LogListener {
                 });
             }
         }, "art-manual-batch").start();
+    }
+
+    private void updateAutoMaintenanceUI() {
+        if (tvAutoScopeVal != null) {
+            int scope = AppPreferences.getAutoScope(this);
+            tvAutoScopeVal.setText(scope == AppPreferences.SCOPE_SIDELOADED ? "Solo Externas" : "Todas");
+        }
+        if (tvAutoHistoryBadge != null) {
+            List<CompileHistoryItem> list = AppPreferences.getCompileHistory(this);
+            tvAutoHistoryBadge.setText(list.size() + (list.size() == 1 ? " evento" : " eventos"));
+        }
+        if (tvLastMaintenanceInfo != null) {
+            long lastTime = AppPreferences.getLastMaintenanceTime(this);
+            if (lastTime > 0) {
+                CompileHistoryItem dummy = new CompileHistoryItem("", "", "", lastTime, true, "");
+                String summary = AppPreferences.getLastMaintenanceSummary(this);
+                tvLastMaintenanceInfo.setText("Último barrido: " + dummy.getRelativeTime() + " (" + summary + ")");
+            } else {
+                tvLastMaintenanceInfo.setText("Último barrido: Ninguno aún");
+            }
+        }
+    }
+
+    private void showCompileHistoryDialog() {
+        final List<CompileHistoryItem> history = AppPreferences.getCompileHistory(this);
+
+        LinearLayout root = createDarkDialogContainer();
+
+        TextView title = new TextView(this);
+        title.setText("📜 Historial de Auto-Optimizaciones");
+        title.setTextSize(16f);
+        title.setTextColor(0xFFFFFFFF);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setPadding(0, 0, 0, dp(10));
+        root.addView(title);
+
+        if (history.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("Aún no hay compilaciones automáticas registradas.\n\nEl sistema optimiza automáticamente las aplicaciones cuando se instalan, actualizan o durante el mantenimiento diario.");
+            empty.setTextColor(0xFF94A3B8);
+            empty.setTextSize(13f);
+            empty.setPadding(0, dp(6), 0, dp(14));
+            root.addView(empty);
+        } else {
+            ScrollView sv = new ScrollView(this);
+            LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(240)
+            );
+            sv.setLayoutParams(svLp);
+
+            LinearLayout listLayout = new LinearLayout(this);
+            listLayout.setOrientation(LinearLayout.VERTICAL);
+
+            for (CompileHistoryItem item : history) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(4), 0, dp(4));
+
+                TextView tvStatus = new TextView(this);
+                tvStatus.setText(item.success ? "✔ " : "✖ ");
+                tvStatus.setTextColor(item.success ? 0xFF10B981 : 0xFFEF4444);
+                tvStatus.setTextSize(13f);
+                tvStatus.setTypeface(null, android.graphics.Typeface.BOLD);
+                row.addView(tvStatus);
+
+                LinearLayout col = new LinearLayout(this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+                col.setLayoutParams(colLp);
+
+                TextView tvLabel = new TextView(this);
+                tvLabel.setText(item.label + " → " + item.filter);
+                tvLabel.setTextColor(0xFFFFFFFF);
+                tvLabel.setTextSize(12f);
+                tvLabel.setTypeface(null, android.graphics.Typeface.BOLD);
+                col.addView(tvLabel);
+
+                TextView tvSub = new TextView(this);
+                tvSub.setText(item.getFormattedDate() + " (" + item.getRelativeTime() + ") · " + item.getTriggerLabel());
+                tvSub.setTextColor(0xFF94A3B8);
+                tvSub.setTextSize(10f);
+                col.addView(tvSub);
+
+                row.addView(col);
+                listLayout.addView(row);
+            }
+            sv.addView(listLayout);
+            root.addView(sv);
+        }
+
+        final AlertDialog dialog = buildDarkTvDialog(root);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END);
+        btnRow.setPadding(0, dp(12), 0, 0);
+
+        if (!history.isEmpty()) {
+            Button btnClear = createDialogButton("Limpiar historial", false);
+            btnClear.setTextColor(0xFFEF4444);
+            LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            clearLp.setMarginEnd(dp(8));
+            btnClear.setLayoutParams(clearLp);
+            btnClear.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    AppPreferences.clearCompileHistory(MainActivity.this);
+                    updateAutoMaintenanceUI();
+                    dialog.dismiss();
+                    AppLog.log(MainActivity.this, "[HISTORIAL] Historial de auto-optimizaciones vaciado.");
+                }
+            });
+            btnRow.addView(btnClear);
+        }
+
+        Button btnClose = createDialogButton("Cerrar", true);
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnClose.setLayoutParams(closeLp);
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        btnRow.addView(btnClose);
+
+        root.addView(btnRow);
+
+        dialog.show();
+        btnClose.requestFocus();
+    }
+
+    private void checkAndRunAutoCatchupAsync() {
+        if (!AppPreferences.isAutoInstallEnabled(this) && !AppPreferences.isDailyMaintenanceEnabled(this)) {
+            return;
+        }
+        if (!ShizukuRunner.hasPermission() || isCatchupRunning || !btnOptimizeNow.isEnabled()) {
+            return;
+        }
+
+        final int scope = AppPreferences.getAutoScope(this);
+        final List<AppItem> pending = new ArrayList<>();
+        for (AppItem app : allLoadedApps) {
+            if (scope == AppPreferences.SCOPE_SIDELOADED && !app.isSideloaded) continue;
+            if (app.satisfiesTarget() || app.isNonOptimizable) continue;
+            pending.add(app);
+        }
+
+        if (pending.isEmpty()) {
+            return;
+        }
+
+        isCatchupRunning = true;
+        tvProgressStatus.setText("⚡ Auto-optimizando " + pending.size() + " app(s) pendientes en segundo plano...");
+        tvProgressStatus.setVisibility(View.VISIBLE);
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    int compiledCount = 0;
+                    for (int i = 0; i < pending.size(); i++) {
+                        if (!isCatchupRunning) break;
+
+                        final AppItem target = pending.get(i);
+                        final int currentIdx = i + 1;
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                tvProgressStatus.setText("⚡ Auto-optimizando (" + currentIdx + "/" + pending.size() + "): " + target.label);
+                            }
+                        });
+
+                        boolean ok = ShizukuRunner.optimizePackage(MainActivity.this, target.packageName, false, target.targetMode, "catchup");
+                        if (ok) compiledCount++;
+
+                        try {
+                            Thread.sleep(1500);
+                        } catch (InterruptedException ignored) {}
+                    }
+
+                    final int finalCompiled = compiledCount;
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            isCatchupRunning = false;
+                            updateAutoMaintenanceUI();
+                            if (finalCompiled > 0) {
+                                AppPreferences.setLastMaintenanceResult(MainActivity.this, System.currentTimeMillis(), finalCompiled + " al abrir");
+                                updateAutoMaintenanceUI();
+                                tvProgressStatus.setText("✔ Auto-optimización al día (" + finalCompiled + " compiladas)");
+                            } else {
+                                tvProgressStatus.setText("✔ Verificación de fondo completada");
+                            }
+                            mainHandler.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (!isCatchupRunning && btnOptimizeNow.isEnabled()) {
+                                        tvProgressStatus.setVisibility(View.GONE);
+                                    }
+                                }
+                            }, 4000);
+                        }
+                    });
+                } catch (Throwable t) {
+                    isCatchupRunning = false;
+                }
+            }
+        }, "art-auto-catchup").start();
     }
 
     @Override

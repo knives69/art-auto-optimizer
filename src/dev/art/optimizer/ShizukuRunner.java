@@ -206,10 +206,14 @@ public class ShizukuRunner {
     }
 
     public static boolean optimizePackage(Context context, String packageName, boolean highPriority) {
-        return optimizePackage(context, packageName, highPriority, AppPreferences.getPackageMode(context, packageName));
+        return optimizePackage(context, packageName, highPriority, AppPreferences.getPackageMode(context, packageName), highPriority ? "manual" : "auto");
     }
 
     public static boolean optimizePackage(Context context, String packageName, boolean highPriority, String mode) {
+        return optimizePackage(context, packageName, highPriority, mode, highPriority ? "manual" : "auto");
+    }
+
+    public static boolean optimizePackage(Context context, String packageName, boolean highPriority, String mode, String trigger) {
         if (!hasPermission()) {
             AppLog.log(context, "[ERROR] " + packageName + ": Shizuku sin permisos");
             return false;
@@ -218,9 +222,18 @@ public class ShizukuRunner {
         String targetMode = "speed-profile".equals(mode) ? "speed-profile" : "speed";
 
         long updateTime = 0L;
+        String label = packageName;
         try {
-            PackageInfo pi = context.getPackageManager().getPackageInfo(packageName, 0);
+            PackageManager pm = context.getPackageManager();
+            PackageInfo pi = pm.getPackageInfo(packageName, 0);
             updateTime = pi.lastUpdateTime;
+            ApplicationInfo ai = pi.applicationInfo;
+            if (ai != null) {
+                CharSequence cs = pm.getApplicationLabel(ai);
+                if (cs != null && !cs.toString().trim().isEmpty()) {
+                    label = cs.toString().trim();
+                }
+            }
         } catch (Throwable ignored) {}
 
         // 1. Comprobación rápida antes de compilar
@@ -234,9 +247,14 @@ public class ShizukuRunner {
         }
 
         // 2. Condiciones de seguridad en segundo plano
-        if (!highPriority && !SystemLoadMonitor.isSafeToOptimize(context)) {
-            AppLog.log(context, "[ESPERA] " + packageName + ": Pospuesto por reposo o CPU ocupada.");
-            return false;
+        if (!highPriority) {
+            boolean safe = "install".equalsIgnoreCase(trigger)
+                ? SystemLoadMonitor.isSafeToOptimizeForInstall(context)
+                : SystemLoadMonitor.isSafeToOptimize(context);
+            if (!safe) {
+                AppLog.log(context, "[ESPERA] " + packageName + ": Pospuesto por reposo o CPU ocupada.");
+                return false;
+            }
         }
 
         if (highPriority) {
@@ -256,11 +274,13 @@ public class ShizukuRunner {
         if (newState.satisfiesTarget(targetMode)) {
             AppPreferences.setPackageExcluded(context, packageName, false, updateTime);
             AppPreferences.setLastCompiledUpdateTime(context, packageName, updateTime);
+            AppPreferences.addCompileHistoryEntry(context, packageName, label, newState.filter, true, trigger);
             AppLog.log(context, "[ÉXITO] " + packageName + " compilado en '" + newState.filter + "'");
             notifyPackageUpdated(packageName, newState);
             return true;
         } else {
             AppPreferences.setPackageExcluded(context, packageName, true, updateTime);
+            AppPreferences.addCompileHistoryEntry(context, packageName, label, newState.filter, false, trigger);
             AppLog.log(context, "[OMITIDA] " + packageName + " no admite '" + targetMode + "' (estado: " + newState.filter + "). Marcada como omitida.");
             notifyPackageUpdated(packageName, newState);
             return false;
@@ -321,6 +341,40 @@ public class ShizukuRunner {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    public static boolean isPackageSideloaded(Context context, String pkg) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            String installer = getInstallerPackage(pm, pkg);
+            return installer == null || !STORE_INSTALLERS.contains(installer);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    public static int runMaintenanceSweep(Context context, int scope, String trigger) {
+        if (!hasPermission()) return 0;
+        List<AppItem> apps = loadUserApps(context);
+        int compiled = 0;
+        for (AppItem app : apps) {
+            if (scope == AppPreferences.SCOPE_SIDELOADED && !app.isSideloaded) {
+                continue;
+            }
+            if (app.satisfiesTarget() || app.isNonOptimizable) {
+                continue;
+            }
+            if (!SystemLoadMonitor.isSafeToOptimize(context)) {
+                AppLog.log(context, "[PAUSA] Mantenimiento en pausa por uso de TV o CPU.");
+                break;
+            }
+            boolean ok = optimizePackage(context, app.packageName, false, app.targetMode, trigger);
+            if (ok) compiled++;
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException ignored) {}
+        }
+        return compiled;
     }
 
     public static List<AppItem> loadUserApps(Context context) {
